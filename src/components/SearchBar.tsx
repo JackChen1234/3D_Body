@@ -1,0 +1,275 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Search, Sparkles, X, ArrowRight, Compass } from 'lucide-react';
+import {
+  EXAMPLE_SYMPTOM_QUERIES,
+  HOT_ORGAN_IDS,
+  ORGANS,
+  ORGAN_MAP,
+} from '../data/organs';
+import type { OrganData } from '../types/anatomy';
+
+interface SearchBarProps {
+  onSelectOrgan: (organId: string) => void;
+  onAnalyzeSymptom: (query: string) => void;
+  isAnalyzing: boolean;
+  aiModeLabel: string;
+}
+
+export function SearchBar({
+  onSelectOrgan,
+  onAnalyzeSymptom,
+  isAnalyzing,
+  aiModeLabel,
+}: SearchBarProps) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const trimmed = query.trim();
+
+  const matchedOrgans = useMemo<OrganData[]>(() => {
+    if (!trimmed) return [];
+    const lower = trimmed.toLowerCase();
+    return ORGANS.filter((organ) => {
+      return (
+        organ.name.toLowerCase().includes(lower) ||
+        organ.englishName.toLowerCase().includes(lower) ||
+        organ.latinName.toLowerCase().includes(lower) ||
+        organ.systemName.toLowerCase().includes(lower) ||
+        organ.aliases.some((a) => a.toLowerCase().includes(lower)) ||
+        organ.keywords.some((k) => k.toLowerCase().includes(lower))
+      );
+    }).slice(0, 6);
+  }, [trimmed]);
+
+  // 当输入像一句症状/问题（长度>=4 或包含问句/痛感词，或无直接器官命中）时，优先突出 AI 分析入口
+  const looksLikeQuestion = useMemo(() => {
+    if (!trimmed) return false;
+    return (
+      trimmed.length >= 4 ||
+      /[痛疼胀酸闷晕咳吐问怎哪为什么吗？?]/.test(trimmed) ||
+      matchedOrgans.length === 0
+    );
+  }, [trimmed, matchedOrgans.length]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [trimmed]);
+
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        inputRef.current?.focus();
+        setOpen(true);
+      } else if (e.key === '/' && !isTyping) {
+        e.preventDefault();
+        inputRef.current?.focus();
+        setOpen(true);
+      } else if (e.key === 'Escape' && open) {
+        setOpen(false);
+        inputRef.current?.blur();
+      }
+    };
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKey);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKey);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [open]);
+
+  const triggerOrgan = (organId: string) => {
+    onSelectOrgan(organId);
+    setOpen(false);
+  };
+
+  const triggerAI = (text: string) => {
+    const q = text.trim();
+    if (!q) return;
+    setQuery(q);
+    setOpen(false);
+    onAnalyzeSymptom(q);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!trimmed) return;
+      if (looksLikeQuestion) {
+        triggerAI(trimmed);
+      } else if (matchedOrgans[activeIndex]) {
+        triggerOrgan(matchedOrgans[activeIndex].id);
+      } else {
+        triggerAI(trimmed);
+      }
+    } else if (e.key === 'ArrowDown' && matchedOrgans.length > 0) {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % matchedOrgans.length);
+    } else if (e.key === 'ArrowUp' && matchedOrgans.length > 0) {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev - 1 + matchedOrgans.length) % matchedOrgans.length);
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="search-wrapper">
+      <div className={`search-bar ${open ? 'is-focused' : ''}`}>
+        <Search className="search-icon" size={17} />
+        <input
+          id="organ-search-input"
+          ref={inputRef}
+          type="text"
+          className="search-input"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={handleKeyDown}
+          placeholder="搜器官（如心脏、肝）或问症状（如右上腹痛）..."
+          aria-label="搜索器官或输入身体不适症状进行 AI 分析"
+        />
+        {query && (
+          <button
+            type="button"
+            className="search-clear-btn"
+            onClick={() => {
+              setQuery('');
+              inputRef.current?.focus();
+            }}
+            aria-label="清空搜索"
+          >
+            <X size={15} />
+          </button>
+        )}
+        <button
+          id="trigger-ai-analysis-btn"
+          type="button"
+          className="search-ai-btn"
+          disabled={!trimmed || isAnalyzing}
+          onClick={() => triggerAI(trimmed)}
+          title={`使用 ${aiModeLabel} 分析症状并定位器官`}
+        >
+          <Sparkles size={14} />
+          <span>{isAnalyzing ? '分析中...' : 'AI 问诊'}</span>
+        </button>
+      </div>
+
+      {open && (
+        <div className="search-dropdown" role="listbox">
+          {/* 无输入时展示热门器官与示例症状 */}
+          {!trimmed ? (
+            <div className="search-empty-guide">
+              <div className="search-section-title">
+                <Compass size={13} />
+                <span>快速定位热门器官</span>
+              </div>
+              <div className="search-chip-row">
+                {HOT_ORGAN_IDS.map((id) => {
+                  const organ = ORGAN_MAP[id];
+                  if (!organ) return null;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className="search-chip"
+                      onClick={() => triggerOrgan(id)}
+                    >
+                      <span className="chip-dot" style={{ backgroundColor: organ.color }} />
+                      {organ.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="search-section-title" style={{ marginTop: 14 }}>
+                <Sparkles size={13} />
+                <span>试试问症状，自动分析并定位器官</span>
+              </div>
+              <div className="symptom-example-list">
+                {EXAMPLE_SYMPTOM_QUERIES.map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    className="symptom-example-item"
+                    onClick={() => triggerAI(example)}
+                  >
+                    <span>{example}</span>
+                    <ArrowRight size={13} className="symptom-arrow" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* AI 分析直达入口 */}
+              <button
+                type="button"
+                className={`search-ai-action ${looksLikeQuestion ? 'is-primary' : ''}`}
+                onClick={() => triggerAI(trimmed)}
+              >
+                <div className="search-ai-action-icon">
+                  <Sparkles size={15} />
+                </div>
+                <div className="search-ai-action-text">
+                  <div className="search-ai-action-title">
+                    用 AI 分析 “{trimmed}”
+                  </div>
+                  <div className="search-ai-action-sub">
+                    总结可能原因，并标注可点击定位的 3D 相关器官 · {aiModeLabel}
+                  </div>
+                </div>
+                <ArrowRight size={15} />
+              </button>
+
+              {/* 匹配器官列表 */}
+              {matchedOrgans.length > 0 && (
+                <div className="search-organ-results">
+                  <div className="search-section-title">直接定位器官</div>
+                  {matchedOrgans.map((organ, index) => (
+                    <button
+                      key={organ.id}
+                      type="button"
+                      className={`search-result-item ${
+                        !looksLikeQuestion && index === activeIndex ? 'is-active' : ''
+                      }`}
+                      onClick={() => triggerOrgan(organ.id)}
+                    >
+                      <span className="result-dot" style={{ backgroundColor: organ.color }} />
+                      <div className="result-main">
+                        <div className="result-name">
+                          {organ.name}
+                          <span className="result-en">{organ.englishName}</span>
+                        </div>
+                        <div className="result-sub">{organ.summary}</div>
+                      </div>
+                      <span className="result-system-tag">{organ.systemName}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
