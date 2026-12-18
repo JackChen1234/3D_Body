@@ -30,6 +30,7 @@ const DEFAULT_VISIBLE_SYSTEMS = new Set<BodySystemId>([
   'digestive',
   'urinary',
   'reproductive',
+  'nervous',
   'skeletal',
 ]);
 

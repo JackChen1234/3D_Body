@@ -392,6 +392,7 @@ export class AnatomyScene {
     void this.ensureLayerLoaded('organs');
     void this.ensureLayerLoaded('vascular');
     void this.ensureLayerLoaded('skeleton');
+    void this.ensureLayerLoaded('nervous');
 
     this.animate();
   }
