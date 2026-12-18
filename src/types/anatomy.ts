@@ -97,7 +97,19 @@ export interface SelectedStructure {
   tissueLayers: TissueLayerInfo[];
 }
 
-export type ViewPresetId = 'default' | 'front' | 'back' | 'left' | 'right';
+export type ViewPresetId =
+  | 'default'
+  | 'front'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'head'
+  | 'chest'
+  | 'abdomen'
+  | 'pelvis'
+  | 'legs';
+
+export type ControlMode = 'rotate' | 'pan';
 
 export type ClippingAxisId = 'axial' | 'sagittal' | 'coronal';
 

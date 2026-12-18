@@ -65,11 +65,16 @@ export const BODY_SYSTEMS: BodySystemMeta[] = [
  * Y ≈ 0.0 为足底，Y ≈ 1.72 为头顶，胸腹中心 Y ≈ 1.12，正面朝向 +Z
  */
 export const VIEW_PRESETS: Record<ViewPresetId, CameraPreset> = {
-  default: { position: [0.32, 1.18, 2.05], target: [0, 1.05, 0] },
-  front: { position: [0, 1.12, 2.1], target: [0, 1.05, 0] },
-  back: { position: [0, 1.12, -2.1], target: [0, 1.05, 0] },
-  left: { position: [2.05, 1.12, 0], target: [0, 1.05, 0] },
-  right: { position: [-2.05, 1.12, 0], target: [0, 1.05, 0] },
+  default: { position: [0.32, 0.98, 2.45], target: [0, 0.92, 0] },
+  front: { position: [0, 0.96, 2.45], target: [0, 0.92, 0] },
+  back: { position: [0, 0.96, -2.45], target: [0, 0.92, 0] },
+  left: { position: [2.4, 0.96, 0], target: [0, 0.92, 0] },
+  right: { position: [-2.4, 0.96, 0], target: [0, 0.92, 0] },
+  head: { position: [0.06, 1.6, 0.56], target: [0, 1.58, 0.01] },
+  chest: { position: [0.08, 1.28, 0.72], target: [0, 1.26, 0.01] },
+  abdomen: { position: [0.06, 1.04, 0.72], target: [0, 1.03, 0.01] },
+  pelvis: { position: [0.06, 0.84, 0.68], target: [0, 0.83, 0.01] },
+  legs: { position: [0.14, 0.42, 1.28], target: [0, 0.36, 0.02] },
 };
 
 export const ORGANS: OrganData[] = [

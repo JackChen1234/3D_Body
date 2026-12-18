@@ -7,6 +7,7 @@ import type {
   BodySystemId,
   CameraPreset,
   ClippingState,
+  ControlMode,
   GenderMode,
   GLBLayerId,
   ViewPresetId,
@@ -22,6 +23,7 @@ export const CLIPPING_RANGES = {
 
 export interface SceneVisualState {
   gender: GenderMode;
+  controlMode: ControlMode;
   exploded: boolean;
   selectedOrganId: string | null;
   selectedRawMeshName: string | null;
@@ -277,6 +279,7 @@ export class AnatomyScene {
   private hoveredMesh: IndexedMesh | null = null;
   private visualState: SceneVisualState = {
     gender: 'male',
+    controlMode: 'rotate',
     exploded: false,
     selectedOrganId: null,
     selectedRawMeshName: null,
@@ -378,18 +381,31 @@ export class AnatomyScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.065;
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = true;
     this.controls.rotateSpeed = 0.85;
-    this.controls.zoomSpeed = 1.0;
-    this.controls.panSpeed = 0.75;
-    this.controls.minDistance = 0.28;
-    this.controls.maxDistance = 4.2;
-    this.controls.minPolarAngle = 0.14;
-    this.controls.maxPolarAngle = Math.PI - 0.16;
+    this.controls.zoomSpeed = 1.05;
+    this.controls.panSpeed = 1.15;
+    this.controls.minDistance = 0.16;
+    this.controls.maxDistance = 4.6;
+    this.controls.minPolarAngle = 0.1;
+    this.controls.maxPolarAngle = Math.PI - 0.1;
     this.controls.target.set(...VIEW_PRESETS.default.target);
     this.controls.update();
 
     this.controls.addEventListener('start', () => {
       this.flight = null;
+    });
+
+    // 限制平移焦点保持在人体足底到头顶的可视范围内，避免模型被拖出视野
+    const clampMin = new THREE.Vector3(-0.65, 0.02, -0.55);
+    const clampMax = new THREE.Vector3(0.65, 1.75, 0.55);
+    this.controls.addEventListener('change', () => {
+      const prev = this.controls.target.clone();
+      this.controls.target.clamp(clampMin, clampMax);
+      if (!prev.equals(this.controls.target)) {
+        this.camera.position.add(this.controls.target.clone().sub(prev));
+      }
     });
 
     (Object.keys(this.layerGroups) as GLBLayerId[]).forEach((layer) => {
@@ -678,6 +694,7 @@ export class AnatomyScene {
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointerleave', this.handlePointerLeave);
+    window.addEventListener('keydown', this.handleKeyDown);
   }
 
   private unbindEvents() {
@@ -686,6 +703,44 @@ export class AnatomyScene {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
+    window.removeEventListener('keydown', this.handleKeyDown);
+  }
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.paused || this.disposed) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+
+    const step = 0.08;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') dy = step;
+    else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') dy = -step;
+    else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') dx = -step;
+    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') dx = step;
+    else return;
+
+    e.preventDefault();
+    this.flight = null;
+    this.panCameraScreenSpace(dx, dy);
+  };
+
+  private panCameraScreenSpace(dx: number, dy: number) {
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    this.camera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
+    const offset = right.multiplyScalar(dx).add(up.multiplyScalar(dy));
+    this.camera.position.add(offset);
+    this.controls.target.add(offset);
+    this.controls.update();
   }
 
   private isPointClipped(point: THREE.Vector3): boolean {
@@ -735,11 +790,16 @@ export class AnatomyScene {
     return null;
   }
 
+  private getDefaultCursor(): string {
+    return this.visualState.controlMode === 'pan' ? 'move' : 'grab';
+  }
+
   private handlePointerMove = (e: PointerEvent) => {
     if (e.pointerType === 'touch') return;
     const hit = this.getIntersectedMesh(e.clientX, e.clientY);
     this.hoveredMesh = hit;
-    this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+    this.renderer.domElement.style.cursor =
+      this.visualState.controlMode === 'pan' ? 'move' : hit ? 'pointer' : 'grab';
     this.onHoverCallback?.({
       rawMeshName: hit?.rawName ?? null,
       organId: hit?.organId ?? null,
@@ -783,7 +843,12 @@ export class AnatomyScene {
       }
     }
 
-    this.renderer.domElement.style.cursor = this.hoveredMesh ? 'pointer' : 'grab';
+    this.renderer.domElement.style.cursor =
+      this.visualState.controlMode === 'pan'
+        ? 'move'
+        : this.hoveredMesh
+          ? 'pointer'
+          : this.getDefaultCursor();
   };
 
   private handlePointerLeave = () => {
@@ -917,6 +982,20 @@ export class AnatomyScene {
     });
   }
 
+  private applyControlMode() {
+    const isPan = this.visualState.controlMode === 'pan';
+    this.controls.mouseButtons = {
+      LEFT: isPan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: isPan ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
+    };
+    this.controls.touches = {
+      ONE: isPan ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    this.renderer.domElement.style.cursor = this.getDefaultCursor();
+  }
+
   public setVisualState(next: SceneVisualState) {
     this.visualState = next;
 
@@ -930,6 +1009,7 @@ export class AnatomyScene {
       void this.ensureLayerLoaded('vascular');
     }
 
+    this.applyControlMode();
     this.applyVisibility();
   }
 

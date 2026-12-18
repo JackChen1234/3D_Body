@@ -20,6 +20,7 @@ import type {
   BodySystemId,
   ClippingAxisId,
   ClippingState,
+  ControlMode,
   GenderMode,
   SelectedStructure,
   SymptomAnalysisResult,
@@ -47,6 +48,8 @@ export default function App() {
   const viewportRef = useRef<AnatomyViewportHandle | null>(null);
 
   const [gender, setGender] = useState<GenderMode>('male');
+  const [controlMode, setControlMode] = useState<ControlMode>('rotate');
+  const [activeRegion, setActiveRegion] = useState<ViewPresetId>('default');
   const [exploded, setExploded] = useState(false);
   const [selectedStructure, setSelectedStructure] = useState<SelectedStructure | null>(null);
   const [highlightedOrganIds, setHighlightedOrganIds] = useState<string[]>([]);
@@ -443,6 +446,16 @@ export default function App() {
   }, []);
 
   const handleSelectPreset = useCallback((preset: ViewPresetId) => {
+    if (
+      preset === 'default' ||
+      preset === 'head' ||
+      preset === 'chest' ||
+      preset === 'abdomen' ||
+      preset === 'pelvis' ||
+      preset === 'legs'
+    ) {
+      setActiveRegion(preset);
+    }
     viewportRef.current?.flyToPreset(preset);
   }, []);
 
@@ -465,6 +478,7 @@ export default function App() {
   const visualState: SceneVisualState = useMemo(
     () => ({
       gender,
+      controlMode,
       exploded,
       selectedOrganId,
       selectedRawMeshName,
@@ -479,6 +493,7 @@ export default function App() {
     }),
     [
       gender,
+      controlMode,
       exploded,
       selectedOrganId,
       selectedRawMeshName,
@@ -637,7 +652,7 @@ export default function App() {
       {showQuickHint && !hasDetailOpen && !clippingOpen && (
         <div className="quick-hint-toast" onClick={() => setShowQuickHint(false)}>
           <Sparkles size={14} className="accent-icon" />
-          <span>支持半透明体表轮廓 · 底部“剖切”可开启实时 CT 三向切片 · 左侧栏支持折叠扩大视野</span>
+          <span>右键拖动或点“移动”可上下平移看头脚 · 底部可一键直达头部/胸腹/足部与 CT 剖切</span>
         </div>
       )}
 
@@ -654,12 +669,15 @@ export default function App() {
 
       {/* 底部居中视角与模式控制条 */}
       <ViewControls
+        controlMode={controlMode}
+        activeRegion={activeRegion}
         showLabels={showLabels}
         exploded={exploded}
         quizActive={quizActive}
         clippingOpen={clippingOpen}
         clippingActiveCount={clippingActiveCount}
         onSelectPreset={handleSelectPreset}
+        onToggleControlMode={() => setControlMode((m) => (m === 'rotate' ? 'pan' : 'rotate'))}
         onToggleLabels={() => setShowLabels((v) => !v)}
         onToggleExplode={() => setExploded((v) => !v)}
         onToggleClipping={() => setClippingOpen((v) => !v)}

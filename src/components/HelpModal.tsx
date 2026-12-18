@@ -25,10 +25,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           <div className="help-item">
             <Mouse size={16} className="accent-icon" />
             <div>
-              <h3>3D 模型视角操控</h3>
+              <h3>3D 模型旋转、移动与部位直达</h3>
               <p>
-                <strong>桌面端：</strong>左键拖拽 360° 旋转、滚轮缩放、右键平移、点击器官查看科普。<br />
-                <strong>手机端：</strong>单指旋转、双指捏合缩放、双指拖拽平移、轻点器官查看详情。
+                <strong>桌面端：</strong>左键旋转、滚轮缩放、<strong>右键拖拽或 Shift+左键</strong>上下左右平移；也可点击底部「<strong>移动</strong>」切换左键直接拖拽，或用键盘 <code>W/A/S/D</code> / 方向键微调。<br />
+                <strong>手机端：</strong>单指旋转、双指捏合缩放、双指拖拽平移，或点「移动」单指平移。<br />
+                <strong>部位直达：</strong>点击底部「全身 / 头部 / 胸腔 / 腹腔 / 盆腔 / 下肢·足部」即可一键聚焦对应区域。
               </p>
             </div>
           </div>
