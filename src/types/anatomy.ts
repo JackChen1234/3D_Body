@@ -1,8 +1,11 @@
+export type GenderMode = 'male' | 'female';
+
 export type BodySystemId =
   | 'circulatory'
   | 'respiratory'
   | 'digestive'
   | 'urinary'
+  | 'reproductive'
   | 'nervous'
   | 'skeletal';
 
@@ -18,6 +21,8 @@ export type DetailSpecimenType =
   | 'stomach'
   | 'brain'
   | 'intestine'
+  | 'uterus'
+  | 'prostate'
   | 'mesh-closeup';
 
 export interface TissueLayerInfo {
@@ -46,6 +51,8 @@ export interface OrganData {
   /** 匹配真实 BodyParts3D / Z-Anatomy GLB 中一个或多个 Mesh 名称的正则字符串列表 */
   meshPatterns: string[];
   glbLayer: GLBLayerId;
+  /** 仅限特定性别模型显示的器官（不填则为男女共有） */
+  genderOnly?: GenderMode;
   name: string;
   englishName: string;
   latinName: string;
@@ -64,7 +71,7 @@ export interface OrganData {
   relatedOrgans: string[];
   healthTips: string;
   funFact: string;
-  /** 精细特写 3D 模型类型（血管壁/四腔心/肾剖面/肺泡/胃壁/肝小叶等） */
+  /** 精细特写 3D 模型类型（血管壁/四腔心/肾剖面/肺泡/胃壁/肝小叶/子宫/前列腺等） */
   specimenType: DetailSpecimenType;
   /** 精细特写视图中的组织分层/结构说明 */
   tissueLayers: TissueLayerInfo[];

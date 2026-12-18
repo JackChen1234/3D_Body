@@ -5,16 +5,19 @@ import { AnatomyViewport, type AnatomyViewportHandle } from './components/Anatom
 import { AISettingsModal } from './components/AISettingsModal';
 import { DetailPanel } from './components/DetailPanel';
 import { HelpModal } from './components/HelpModal';
+import { QuizPanel } from './components/QuizPanel';
 import { SearchBar } from './components/SearchBar';
 import { SpecimenModal } from './components/SpecimenModal';
 import { SystemSidebar } from './components/SystemSidebar';
 import { ViewControls } from './components/ViewControls';
 import { ORGANS, ORGAN_MAP } from './data/organs';
+import { getQuizForGender } from './data/quiz';
 import { createAIProvider, loadAIConfig, saveAIConfig } from './services/aiProvider';
 import type { SceneVisualState, SelectPayload } from './three/AnatomyScene';
 import type {
   AIConfig,
   BodySystemId,
+  GenderMode,
   SelectedStructure,
   SymptomAnalysisResult,
   ViewPresetId,
@@ -26,12 +29,15 @@ const DEFAULT_VISIBLE_SYSTEMS = new Set<BodySystemId>([
   'respiratory',
   'digestive',
   'urinary',
+  'reproductive',
   'skeletal',
 ]);
 
 export default function App() {
   const viewportRef = useRef<AnatomyViewportHandle | null>(null);
 
+  const [gender, setGender] = useState<GenderMode>('male');
+  const [exploded, setExploded] = useState(false);
   const [selectedStructure, setSelectedStructure] = useState<SelectedStructure | null>(null);
   const [highlightedOrganIds, setHighlightedOrganIds] = useState<string[]>([]);
   const [isolatedOrganId, setIsolatedOrganId] = useState<string | null>(null);
@@ -45,6 +51,14 @@ export default function App() {
   // 高精器官/血管壁特写实验室状态
   const [specimenOpen, setSpecimenOpen] = useState(false);
   const [clonedRealGroup, setClonedRealGroup] = useState<THREE.Group | null>(null);
+
+  // V2.0 互动随堂测验状态
+  const [quizActive, setQuizActive] = useState(false);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizAnsweredOrganId, setQuizAnsweredOrganId] = useState<string | null>(null);
+  const [quizShowHint, setQuizShowHint] = useState(false);
+  const [quizFinished, setQuizFinished] = useState(false);
 
   // 双端侧边栏与弹窗状态
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -60,6 +74,7 @@ export default function App() {
   const [detailTab, setDetailTab] = useState<'organ' | 'ai'>('organ');
 
   const aiProvider = useMemo(() => createAIProvider(aiConfig), [aiConfig]);
+  const quizQuestions = useMemo(() => getQuizForGender(gender), [gender]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setShowQuickHint(false), 8500);
@@ -69,6 +84,11 @@ export default function App() {
   const ensureOrganVisible = useCallback((organId: string) => {
     const organ = ORGAN_MAP[organId];
     if (!organ) return;
+
+    // 若选中或搜索到特定性别器官（如子宫或前列腺），自动切换对应性别模型
+    if (organ.genderOnly) {
+      setGender(organ.genderOnly);
+    }
 
     setIsolatedOrganId((prev) => (prev && prev !== organId ? null : prev));
     setHiddenOrganIds((prev) => {
@@ -95,11 +115,29 @@ export default function App() {
     setSpecimenOpen(true);
   }, []);
 
+  const handleChangeGender = useCallback((nextGender: GenderMode) => {
+    setGender(nextGender);
+    // 若当前选中的器官属于另一性别，清空选中避免冲突
+    setSelectedStructure((prev) => {
+      if (prev?.organ?.genderOnly && prev.organ.genderOnly !== nextGender) {
+        return null;
+      }
+      return prev;
+    });
+    // 如果在测验中切换性别，重置测验以匹配新性别题库
+    setQuizIndex(0);
+    setQuizScore(0);
+    setQuizAnsweredOrganId(null);
+    setQuizShowHint(false);
+    setQuizFinished(false);
+  }, []);
+
   const handleSelectOrganById = useCallback(
     (organId: string, shouldFly = true) => {
       const organ = ORGAN_MAP[organId];
       if (!organ) return;
 
+      setQuizActive(false);
       ensureOrganVisible(organId);
       const structure: SelectedStructure = {
         organ,
@@ -115,10 +153,9 @@ export default function App() {
       setShowQuickHint(false);
 
       if (shouldFly) {
-        // 略微延迟以便按需加载或可见性更新生效后飞入准确包围盒
         window.setTimeout(() => {
           viewportRef.current?.flyToOrgan(organId);
-        }, 60);
+        }, 80);
       }
 
       try {
@@ -132,7 +169,7 @@ export default function App() {
     [ensureOrganVisible]
   );
 
-  // 支持 URL 参数直达指定器官（如 /?organ=aorta 或 /?organ=heart）
+  // 支持 URL 参数直达指定器官（如 /?organ=uterus 或 /?organ=aorta）
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const organParam = params.get('organ');
@@ -141,8 +178,79 @@ export default function App() {
     }
   }, [handleSelectOrganById]);
 
+  const handleAnswerQuiz = useCallback(
+    (organId: string) => {
+      if (quizFinished || quizAnsweredOrganId !== null) return;
+      const currentQ = quizQuestions[quizIndex];
+      if (!currentQ) return;
+
+      setQuizAnsweredOrganId(organId);
+      if (organId === currentQ.targetOrganId) {
+        setQuizScore((s) => s + 1);
+      }
+      ensureOrganVisible(currentQ.targetOrganId);
+      setHighlightedOrganIds([currentQ.targetOrganId]);
+      window.setTimeout(() => {
+        viewportRef.current?.flyToOrgan(currentQ.targetOrganId);
+      }, 60);
+    },
+    [quizFinished, quizAnsweredOrganId, quizQuestions, quizIndex, ensureOrganVisible]
+  );
+
+  const handleToggleQuiz = useCallback(() => {
+    setQuizActive((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedStructure(null);
+        setAIResult(null);
+        setHighlightedOrganIds([]);
+        setIsolatedOrganId(null);
+        setQuizIndex(0);
+        setQuizScore(0);
+        setQuizAnsweredOrganId(null);
+        setQuizShowHint(false);
+        setQuizFinished(false);
+        viewportRef.current?.flyToPreset('default');
+      } else {
+        setHighlightedOrganIds([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleNextQuiz = useCallback(() => {
+    setHighlightedOrganIds([]);
+    setQuizAnsweredOrganId(null);
+    setQuizShowHint(false);
+    if (quizIndex + 1 >= quizQuestions.length) {
+      setQuizFinished(true);
+      viewportRef.current?.flyToPreset('default');
+    } else {
+      setQuizIndex((i) => i + 1);
+      viewportRef.current?.flyToPreset('default');
+    }
+  }, [quizIndex, quizQuestions.length]);
+
+  const handleRestartQuiz = useCallback(() => {
+    setQuizIndex(0);
+    setQuizScore(0);
+    setQuizAnsweredOrganId(null);
+    setQuizShowHint(false);
+    setQuizFinished(false);
+    setHighlightedOrganIds([]);
+    viewportRef.current?.flyToPreset('default');
+  }, []);
+
   const handleCanvasSelect = useCallback(
     (payload: SelectPayload | null) => {
+      // 若处于随堂测验模式，直接点击 3D 器官即作为提交答案
+      if (quizActive && !quizFinished) {
+        if (payload?.organId && quizAnsweredOrganId === null) {
+          handleAnswerQuiz(payload.organId);
+        }
+        return;
+      }
+
       if (!payload) {
         setSelectedStructure(null);
         setIsolatedOrganId(null);
@@ -157,28 +265,29 @@ export default function App() {
       setDetailTab('organ');
       setShowQuickHint(false);
 
-      // 选中任意组织或血管时，平滑放大聚焦到该真实结构
       if (structure.organ) {
         viewportRef.current?.flyToOrgan(structure.organ.id);
       } else {
         viewportRef.current?.flyToRawMesh(payload.rawMeshName);
       }
     },
-    [ensureOrganVisible]
+    [quizActive, quizFinished, quizAnsweredOrganId, handleAnswerQuiz, ensureOrganVisible]
   );
 
   const handleCanvasDoubleClick = useCallback(
     (payload: SelectPayload) => {
+      if (quizActive) return;
       const structure = buildSelectedStructure(payload.rawMeshName, payload.glbLayer);
       setSelectedStructure(structure);
       setDetailTab('organ');
       openSpecimenForStructure(structure);
     },
-    [openSpecimenForStructure]
+    [quizActive, openSpecimenForStructure]
   );
 
   const handleAnalyzeSymptom = useCallback(
     async (query: string) => {
+      setQuizActive(false);
       setShowQuickHint(false);
       setIsAnalyzing(true);
       setAIError(null);
@@ -276,6 +385,7 @@ export default function App() {
     setHiddenOrganIds(new Set());
     setIsolatedOrganId(null);
     setHighlightedOrganIds([]);
+    setExploded(false);
     setSkeletonOpacity(0.22);
   }, []);
 
@@ -289,12 +399,13 @@ export default function App() {
   }, []);
 
   const selectedOrganId = selectedStructure?.organ?.id ?? null;
-  const selectedRawMeshName = selectedStructure && !selectedStructure.organ
-    ? selectedStructure.rawMeshName
-    : null;
+  const selectedRawMeshName =
+    selectedStructure && !selectedStructure.organ ? selectedStructure.rawMeshName : null;
 
   const visualState: SceneVisualState = useMemo(
     () => ({
+      gender,
+      exploded,
       selectedOrganId,
       selectedRawMeshName,
       highlightedOrganIds,
@@ -305,6 +416,8 @@ export default function App() {
       showLabels,
     }),
     [
+      gender,
+      exploded,
       selectedOrganId,
       selectedRawMeshName,
       highlightedOrganIds,
@@ -316,7 +429,9 @@ export default function App() {
     ]
   );
 
-  const hasDetailOpen = Boolean(selectedStructure || aiResult || aiError || isAnalyzing);
+  const hasDetailOpen = Boolean(
+    quizActive || selectedStructure || aiResult || aiError || isAnalyzing
+  );
 
   return (
     <div className={`app-shell ${hasDetailOpen ? 'has-detail-open' : ''}`}>
@@ -343,7 +458,9 @@ export default function App() {
           </button>
           <div className="brand-title-wrap">
             <h1 className="brand-title">3D 人体器官图谱</h1>
-            <span className="brand-sub">Real Anatomy · Vessels & Micro-View</span>
+            <span className="brand-sub">
+              {gender === 'male' ? '男性解剖模型' : '女性解剖模型'} · V2.0
+            </span>
           </div>
         </div>
 
@@ -383,10 +500,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* 左侧（移动端抽屉）6 大真实生理系统与图层管理 */}
+      {/* 左侧（移动端抽屉）男/女模型切换与 7 大生理系统图层管理 */}
       <SystemSidebar
         open={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        gender={gender}
+        onChangeGender={handleChangeGender}
         selectedOrganId={selectedOrganId}
         highlightedOrganIds={highlightedOrganIds}
         isolatedOrganId={isolatedOrganId}
@@ -400,49 +519,69 @@ export default function App() {
         onRestoreAll={handleRestoreAll}
       />
 
-      {/* 右侧（移动端底部抽屉）真实组织/器官详情 & AI 症状分析结果 */}
-      <DetailPanel
-        selectedStructure={selectedStructure}
-        aiResult={aiResult}
-        aiError={aiError}
-        isAnalyzing={isAnalyzing}
-        activeTab={detailTab}
-        isolatedOrganId={isolatedOrganId}
-        onSwitchTab={setDetailTab}
-        onClose={handleCloseDetail}
-        onFocusStructure={() => {
-          if (!selectedStructure) return;
-          if (selectedStructure.organ) {
-            viewportRef.current?.flyToOrgan(selectedStructure.organ.id);
-          } else {
-            viewportRef.current?.flyToRawMesh(selectedStructure.rawMeshName);
-          }
-        }}
-        onSelectOrgan={(id) => handleSelectOrganById(id, true)}
-        onToggleIsolate={handleToggleIsolate}
-        onHideOrgan={handleToggleOrganHidden}
-        onHighlightAllAIOrgans={handleHighlightAllAIOrgans}
-        onOpenSpecimen={() => {
-          if (selectedStructure) {
-            openSpecimenForStructure(selectedStructure);
-          }
-        }}
-        onOpenAISettings={() => setAISettingsOpen(true)}
-      />
+      {/* 右侧面板：随堂测验模式 或 真实组织/器官详情 & AI 症状分析结果 */}
+      {quizActive ? (
+        <QuizPanel
+          questions={quizQuestions}
+          currentIndex={quizIndex}
+          score={quizScore}
+          answeredOrganId={quizAnsweredOrganId}
+          showHint={quizShowHint}
+          finished={quizFinished}
+          onToggleHint={() => setQuizShowHint((v) => !v)}
+          onAnswer={handleAnswerQuiz}
+          onNext={handleNextQuiz}
+          onRestart={handleRestartQuiz}
+          onClose={handleToggleQuiz}
+        />
+      ) : (
+        <DetailPanel
+          selectedStructure={selectedStructure}
+          aiResult={aiResult}
+          aiError={aiError}
+          isAnalyzing={isAnalyzing}
+          activeTab={detailTab}
+          isolatedOrganId={isolatedOrganId}
+          onSwitchTab={setDetailTab}
+          onClose={handleCloseDetail}
+          onFocusStructure={() => {
+            if (!selectedStructure) return;
+            if (selectedStructure.organ) {
+              viewportRef.current?.flyToOrgan(selectedStructure.organ.id);
+            } else {
+              viewportRef.current?.flyToRawMesh(selectedStructure.rawMeshName);
+            }
+          }}
+          onSelectOrgan={(id) => handleSelectOrganById(id, true)}
+          onToggleIsolate={handleToggleIsolate}
+          onHideOrgan={handleToggleOrganHidden}
+          onHighlightAllAIOrgans={handleHighlightAllAIOrgans}
+          onOpenSpecimen={() => {
+            if (selectedStructure) {
+              openSpecimenForStructure(selectedStructure);
+            }
+          }}
+          onOpenAISettings={() => setAISettingsOpen(true)}
+        />
+      )}
 
       {/* 首次进入轻量操作提示条 */}
-      {showQuickHint && !selectedStructure && !aiResult && (
+      {showQuickHint && !hasDetailOpen && (
         <div className="quick-hint-toast" onClick={() => setShowQuickHint(false)}>
           <Sparkles size={14} className="accent-icon" />
-          <span>点击任意器官/血管自动放大聚焦 · 双击或点右侧按钮进入精细剖面与血管壁特写</span>
+          <span>左侧支持男/女模型切换 · 底部可开启“爆炸视图”与“随堂测验” · 点击器官查看血管壁与剖面</span>
         </div>
       )}
 
-      {/* 底部居中视角控制条 */}
+      {/* 底部居中视角与模式控制条 */}
       <ViewControls
         showLabels={showLabels}
+        exploded={exploded}
+        quizActive={quizActive}
         onSelectPreset={handleSelectPreset}
         onToggleLabels={() => setShowLabels((v) => !v)}
+        onToggleExplode={() => setExploded((v) => !v)}
+        onToggleQuiz={handleToggleQuiz}
       />
 
       {/* 高精器官剖面 / 血管壁特写实验室 */}

@@ -1,10 +1,14 @@
-import { RotateCcw, Tag } from 'lucide-react';
+import { Expand, GraduationCap, RotateCcw, Tag } from 'lucide-react';
 import type { ViewPresetId } from '../types/anatomy';
 
 interface ViewControlsProps {
   showLabels: boolean;
+  exploded: boolean;
+  quizActive: boolean;
   onSelectPreset: (preset: ViewPresetId) => void;
   onToggleLabels: () => void;
+  onToggleExplode: () => void;
+  onToggleQuiz: () => void;
 }
 
 const PRESET_BUTTONS: Array<{ id: ViewPresetId; label: string }> = [
@@ -16,11 +20,15 @@ const PRESET_BUTTONS: Array<{ id: ViewPresetId; label: string }> = [
 
 export function ViewControls({
   showLabels,
+  exploded,
+  quizActive,
   onSelectPreset,
   onToggleLabels,
+  onToggleExplode,
+  onToggleQuiz,
 }: ViewControlsProps) {
   return (
-    <div id="view-controls-bar" className="view-controls-bar" role="toolbar" aria-label="3D 视角控制">
+    <div id="view-controls-bar" className="view-controls-bar" role="toolbar" aria-label="3D 视角与模式控制">
       <div className="view-preset-group">
         {PRESET_BUTTONS.map((btn) => (
           <button
@@ -49,6 +57,17 @@ export function ViewControls({
       </button>
 
       <button
+        id="toggle-explode-btn"
+        type="button"
+        className={`view-btn icon-with-text ${exploded ? 'is-active' : ''}`}
+        onClick={onToggleExplode}
+        title="一键展开/收拢重叠内脏与血管（爆炸视图）"
+      >
+        <Expand size={14} />
+        <span>爆炸</span>
+      </button>
+
+      <button
         id="toggle-labels-btn"
         type="button"
         className={`view-btn icon-with-text ${showLabels ? 'is-active' : ''}`}
@@ -57,6 +76,17 @@ export function ViewControls({
       >
         <Tag size={14} />
         <span>标注</span>
+      </button>
+
+      <button
+        id="toggle-quiz-btn"
+        type="button"
+        className={`view-btn icon-with-text ${quizActive ? 'is-active' : ''}`}
+        onClick={onToggleQuiz}
+        title="开启 3D 解剖互动随堂测验"
+      >
+        <GraduationCap size={14} />
+        <span>测验</span>
       </button>
     </div>
   );

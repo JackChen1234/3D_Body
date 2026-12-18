@@ -82,6 +82,10 @@ export function DetailPanel({
       ? '放大查看小肠绒毛与微血管网'
       : selectedStructure?.specimenType === 'brain'
       ? '放大查看脑皮层灰白质与微血管'
+      : selectedStructure?.specimenType === 'uterus'
+      ? '放大查看子宫三层剖面与卵巢卵泡'
+      : selectedStructure?.specimenType === 'prostate'
+      ? '放大查看前列腺剖面与尿道结构'
       : '放大检视真实 3D 精细模型';
 
   return (

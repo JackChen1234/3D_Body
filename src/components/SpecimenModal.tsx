@@ -77,7 +77,9 @@ export function SpecimenModal({
 
   const supportsCutaway =
     viewMode === 'micro' &&
-    ['artery', 'vein', 'heart', 'kidney'].includes(structure.specimenType);
+    ['artery', 'vein', 'heart', 'kidney', 'uterus', 'prostate'].includes(
+      structure.specimenType
+    );
 
   return (
     <div

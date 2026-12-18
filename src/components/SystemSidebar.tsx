@@ -6,14 +6,17 @@ import {
   EyeOff,
   Layers,
   RotateCcw,
+  User,
   X,
 } from 'lucide-react';
 import { BODY_SYSTEMS, ORGANS } from '../data/organs';
-import type { BodySystemId } from '../types/anatomy';
+import type { BodySystemId, GenderMode } from '../types/anatomy';
 
 interface SystemSidebarProps {
   open: boolean;
   onCloseMobile: () => void;
+  gender: GenderMode;
+  onChangeGender: (gender: GenderMode) => void;
   selectedOrganId: string | null;
   highlightedOrganIds: string[];
   isolatedOrganId: string | null;
@@ -30,6 +33,8 @@ interface SystemSidebarProps {
 export function SystemSidebar({
   open,
   onCloseMobile,
+  gender,
+  onChangeGender,
   selectedOrganId,
   highlightedOrganIds,
   isolatedOrganId,
@@ -47,6 +52,7 @@ export function SystemSidebar({
     respiratory: true,
     digestive: true,
     urinary: false,
+    reproductive: true,
     nervous: false,
     skeletal: false,
   });
@@ -54,7 +60,7 @@ export function SystemSidebar({
   const hasCustomVisibility =
     hiddenOrganIds.size > 0 ||
     isolatedOrganId !== null ||
-    visibleSystems.size < 5;
+    visibleSystems.size < 6;
 
   const toggleExpand = (id: BodySystemId) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -96,6 +102,34 @@ export function SystemSidebar({
           </div>
         </div>
 
+        {/* 男/女解剖模型切换器 */}
+        <div className="gender-switch-box">
+          <div className="gender-switch-group" role="radiogroup" aria-label="切换男女性人体模型">
+            <button
+              id="gender-male-btn"
+              type="button"
+              role="radio"
+              aria-checked={gender === 'male'}
+              className={`gender-btn ${gender === 'male' ? 'is-active' : ''}`}
+              onClick={() => onChangeGender('male')}
+            >
+              <User size={13} />
+              <span>男性模型</span>
+            </button>
+            <button
+              id="gender-female-btn"
+              type="button"
+              role="radio"
+              aria-checked={gender === 'female'}
+              className={`gender-btn ${gender === 'female' ? 'is-active' : ''}`}
+              onClick={() => onChangeGender('female')}
+            >
+              <User size={13} />
+              <span>女性模型</span>
+            </button>
+          </div>
+        </div>
+
         {/* 骨骼轮廓透视滑块 */}
         <div className="shell-slider-box">
           <div className="shell-slider-header">
@@ -115,10 +149,12 @@ export function SystemSidebar({
           />
         </div>
 
-        {/* 6 大真实生理系统树 */}
+        {/* 7 大生理系统树（自动按当前性别过滤男女专属生殖器官） */}
         <div className="sidebar-tree">
           {BODY_SYSTEMS.map((sys) => {
-            const sysOrgans = ORGANS.filter((o) => o.systemId === sys.id);
+            const sysOrgans = ORGANS.filter(
+              (o) => o.systemId === sys.id && (!o.genderOnly || o.genderOnly === gender)
+            );
             const isSystemVisible = visibleSystems.has(sys.id);
             const isExpanded = expanded[sys.id];
 
@@ -140,7 +176,13 @@ export function SystemSidebar({
                       <span style={{ width: 14, display: 'inline-block' }} />
                     )}
                     <span className="system-color-dot" style={{ backgroundColor: sys.color }} />
-                    <span className="system-name">{sys.name}</span>
+                    <span className="system-name">
+                      {sys.id === 'reproductive'
+                        ? gender === 'male'
+                          ? '生殖系统（男）'
+                          : '生殖系统（女）'
+                        : sys.name}
+                    </span>
                     <span className="system-count">
                       {sys.id === 'skeletal' ? '277 骨' : sysOrgans.length}
                     </span>

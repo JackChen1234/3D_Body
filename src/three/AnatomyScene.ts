@@ -2,10 +2,18 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ORGANS, ORGAN_MAP, VIEW_PRESETS } from '../data/organs';
-import type { BodySystemId, CameraPreset, GLBLayerId, ViewPresetId } from '../types/anatomy';
+import type {
+  BodySystemId,
+  CameraPreset,
+  GenderMode,
+  GLBLayerId,
+  ViewPresetId,
+} from '../types/anatomy';
 import { matchOrganByMeshName } from '../utils/anatomyTranslator';
 
 export interface SceneVisualState {
+  gender: GenderMode;
+  exploded: boolean;
   selectedOrganId: string | null;
   selectedRawMeshName: string | null;
   highlightedOrganIds: string[];
@@ -60,22 +68,28 @@ interface IndexedMesh {
   glbLayer: GLBLayerId;
   organId: string | null;
   systemId: BodySystemId;
+  genderOnly?: GenderMode;
   isMembrane: boolean;
+  basePosition: THREE.Vector3;
+  explodeOffset: THREE.Vector3;
 }
 
+const BASE = import.meta.env.BASE_URL || '/';
 const GLB_URLS: Record<GLBLayerId, string> = {
-  organs: '/models/organs.glb',
-  vascular: '/models/vascular.glb',
-  skeleton: '/models/skeleton.glb',
-  nervous: '/models/nervous.glb',
+  organs: `${BASE}models/organs.glb`,
+  vascular: `${BASE}models/vascular.glb`,
+  skeleton: `${BASE}models/skeleton.glb`,
+  nervous: `${BASE}models/nervous.glb`,
 };
 
 const MEMBRANE_REGEX =
   /^(Pleura|Greater omentum|Lesser omentum|Mesocolon|Meso-appendix|Spinal dura|Falx cerebri|Tentorium cerebelli)/i;
 
+const MALE_ONLY_REGEX =
+  /(Prostate|Seminal gland|Testis|Epididymis|Ductus deferens|Ejaculatory duct|Corpus cavernosum|Corpus spongiosum|Glans penis)/i;
+
 function pickAnatomicalColor(rawName: string, layer: GLBLayerId, organId: string | null): string {
   if (organId && ORGAN_MAP[organId]) {
-    // 血管系统内区分动脉鲜红、静脉深蓝、心脏深红
     if (layer === 'vascular') {
       if (/(vein|vena cava|sinus)/i.test(rawName)) return '#346ba8';
       if (/(atrium|ventricle|papillary)/i.test(rawName)) return '#b8323c';
@@ -95,7 +109,6 @@ function pickAnatomicalColor(rawName: string, layer: GLBLayerId, organId: string
     if (/(nerve|ganglion|plexus|root|trunk|cord)/.test(lower)) return '#e0be6e';
     return '#d8ab92';
   }
-  // organs.glb 内其他精细组织
   if (/(lung)/.test(lower)) return '#d48d8d';
   if (/(bronchus|trachea)/.test(lower)) return '#8db5c4';
   if (/(liver)/.test(lower)) return '#8f4438';
@@ -106,6 +119,7 @@ function pickAnatomicalColor(rawName: string, layer: GLBLayerId, organId: string
   if (/(kidney|renal|ureter)/.test(lower)) return '#96564b';
   if (/(pancreas)/.test(lower)) return '#d8b467';
   if (/(thyroid|parathyroid|gland)/.test(lower)) return '#c97b84';
+  if (/(prostate|testis|epididymis|uterus|ovary)/.test(lower)) return '#c97b96';
   return '#c78c7d';
 }
 
@@ -114,12 +128,108 @@ function inferSystemId(rawName: string, layer: GLBLayerId, organId: string | nul
   if (layer === 'vascular') return 'circulatory';
   if (layer === 'nervous') return 'nervous';
   if (layer === 'skeleton') return 'skeletal';
+  if (MALE_ONLY_REGEX.test(rawName)) return 'reproductive';
   const lower = rawName.toLowerCase();
   if (/(lung|bronchus|trachea|epiglottis|nasal|pharynx)/.test(lower)) return 'respiratory';
   if (/(kidney|renal|ureter|bladder|urethra|thyroid|suprarenal|parathyroid|pineal|hypophysis)/.test(lower)) {
     return 'urinary';
   }
   return 'digestive';
+}
+
+/**
+ * 构建精准定位在 BodyParts3D 真实女性盆腔坐标系中的女性生殖器官 3D 模型
+ * 位置：Y ≈ 0.87（膀胱后上方、直肠前方），按真实人体米制比例缩放
+ */
+function buildFemalePelvicOrgans(): Array<{
+  mesh: THREE.Mesh;
+  rawName: string;
+  organId: string;
+  color: string;
+}> {
+  const results: Array<{ mesh: THREE.Mesh; rawName: string; organId: string; color: string }> = [];
+
+  // 1. 子宫与宫颈（倒置梨形，微微前倾屈于膀胱上方）
+  const uterusProfile: THREE.Vector2[] = [
+    new THREE.Vector2(0.002, -0.042), // 宫颈外口
+    new THREE.Vector2(0.014, -0.036), // 宫颈
+    new THREE.Vector2(0.015, -0.018), // 峡部
+    new THREE.Vector2(0.025, 0.006), // 宫体
+    new THREE.Vector2(0.029, 0.026), // 宫底宽处
+    new THREE.Vector2(0.018, 0.037),
+    new THREE.Vector2(0.002, 0.04),
+  ];
+  const uterusGeo = new THREE.LatheGeometry(uterusProfile, 28);
+  uterusGeo.scale(1.0, 1.0, 0.68);
+  const uterusMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#c96f86'),
+    roughness: 0.38,
+    metalness: 0.03,
+    clearcoat: 0.36,
+    transparent: true,
+    opacity: 1,
+  });
+  const uterusMesh = new THREE.Mesh(uterusGeo, uterusMat);
+  uterusMesh.name = 'Female_Uterus';
+  uterusMesh.position.set(0, 0.875, 0.008);
+  uterusMesh.rotation.x = 0.48; // 生理性前倾前屈
+  uterusMesh.renderOrder = 5;
+  results.push({
+    mesh: uterusMesh,
+    rawName: 'Female Uterus',
+    organId: 'uterus',
+    color: '#c96f86',
+  });
+
+  // 2. 左右输卵管与卵巢
+  const tubeMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#d48292'),
+    roughness: 0.4,
+    clearcoat: 0.32,
+    transparent: true,
+    opacity: 1,
+  });
+  const ovaryMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#d99878'),
+    roughness: 0.36,
+    clearcoat: 0.38,
+    transparent: true,
+    opacity: 1,
+  });
+
+  ([-1, 1] as const).forEach((side) => {
+    const tubeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.02, 0.902, 0.014),
+      new THREE.Vector3(side * 0.052, 0.912, 0.005),
+      new THREE.Vector3(side * 0.072, 0.896, -0.008),
+      new THREE.Vector3(side * 0.068, 0.882, -0.012),
+    ]);
+    const tubeMesh = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 22, 0.0055, 10, false), tubeMat.clone());
+    tubeMesh.name = side === 1 ? 'Female_Fallopian.l' : 'Female_Fallopian.r';
+    tubeMesh.renderOrder = 5;
+    results.push({
+      mesh: tubeMesh,
+      rawName: 'Female Ovaries',
+      organId: 'ovaries',
+      color: '#d99878',
+    });
+
+    const ovaryGeo = new THREE.SphereGeometry(0.017, 20, 16);
+    ovaryGeo.scale(1.18, 0.78, 0.72);
+    const ovaryMesh = new THREE.Mesh(ovaryGeo, ovaryMat.clone());
+    ovaryMesh.name = side === 1 ? 'Female_Ovaries.l' : 'Female_Ovaries.r';
+    ovaryMesh.position.set(side * 0.062, 0.882, -0.006);
+    ovaryMesh.rotation.z = side * -0.25;
+    ovaryMesh.renderOrder = 5;
+    results.push({
+      mesh: ovaryMesh,
+      rawName: 'Female Ovaries',
+      organId: 'ovaries',
+      color: '#d99878',
+    });
+  });
+
+  return results;
 }
 
 export class AnatomyScene {
@@ -142,15 +252,25 @@ export class AnatomyScene {
   private indexedMeshes: IndexedMesh[] = [];
   private loadedLayers = new Set<GLBLayerId>();
   private loadingLayers = new Set<GLBLayerId>();
+  private explodeProgress = 0;
 
   private hoveredMesh: IndexedMesh | null = null;
   private visualState: SceneVisualState = {
+    gender: 'male',
+    exploded: false,
     selectedOrganId: null,
     selectedRawMeshName: null,
     highlightedOrganIds: [],
     isolatedOrganId: null,
     hiddenOrganIds: new Set(),
-    visibleSystems: new Set(['circulatory', 'respiratory', 'digestive', 'urinary', 'skeletal']),
+    visibleSystems: new Set([
+      'circulatory',
+      'respiratory',
+      'digestive',
+      'urinary',
+      'reproductive',
+      'skeletal',
+    ]),
     skeletonOpacity: 0.24,
     showLabels: false,
   };
@@ -211,7 +331,6 @@ export class AnatomyScene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
-    // 工作室医学级四向照明
     const hemiLight = new THREE.HemisphereLight('#dcebf7', '#1a2433', 1.25);
     this.scene.add(hemiLight);
 
@@ -249,6 +368,9 @@ export class AnatomyScene {
       this.scene.add(this.layerGroups[layer]);
     });
 
+    // 挂载女性专属盆腔生殖器官（切换到女性模型时自动显示）
+    this.mountFemalePelvicOrgans();
+
     // 底座极淡空间参考环
     const baseRingGeo = new THREE.RingGeometry(0.32, 0.34, 64);
     const baseRingMat = new THREE.MeshBasicMaterial({
@@ -267,12 +389,54 @@ export class AnatomyScene {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // 首屏加载真实内脏、真实动静脉血管网与半透明骨骼参考
     void this.ensureLayerLoaded('organs');
     void this.ensureLayerLoaded('vascular');
     void this.ensureLayerLoaded('skeleton');
 
     this.animate();
+  }
+
+  private mountFemalePelvicOrgans() {
+    const items = buildFemalePelvicOrgans();
+    for (const item of items) {
+      this.layerGroups.organs.add(item.mesh);
+      const basePos = item.mesh.position.clone();
+      const explodeOffset = this.computeExplodeOffset(item.mesh, 'organs');
+      const entry: IndexedMesh = {
+        mesh: item.mesh,
+        material: item.mesh.material as THREE.MeshPhysicalMaterial,
+        rawName: item.rawName,
+        glbLayer: 'organs',
+        organId: item.organId,
+        systemId: 'reproductive',
+        genderOnly: 'female',
+        isMembrane: false,
+        basePosition: basePos,
+        explodeOffset,
+      };
+      item.mesh.userData.indexedMesh = entry;
+      this.indexedMeshes.push(entry);
+    }
+  }
+
+  private computeExplodeOffset(mesh: THREE.Mesh, layer: GLBLayerId): THREE.Vector3 {
+    if (layer === 'skeleton') return new THREE.Vector3(0, 0, 0);
+    mesh.updateWorldMatrix(true, false);
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (box.isEmpty()) return new THREE.Vector3(0, 0, 0);
+
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+
+    // 沿胸腹中轴线（X=0, Y=1.12, Z=0）向外放射展开，血管层略微加大偏移方便分层观察
+    const origin = new THREE.Vector3(0, 1.12, 0);
+    const dir = center.clone().sub(origin);
+    if (dir.lengthSq() < 0.0001) dir.set(0, 0.1, 1);
+    dir.normalize();
+
+    const magnitude = layer === 'vascular' ? 0.24 : layer === 'nervous' ? 0.2 : 0.18;
+    // 水平方向展开更明显，垂直方向略柔和防止模型拉得太长
+    return new THREE.Vector3(dir.x * magnitude * 1.35, dir.y * magnitude * 0.55, dir.z * magnitude * 1.25);
   }
 
   public setPaused(paused: boolean) {
@@ -292,7 +456,6 @@ export class AnatomyScene {
     let cur: THREE.Object3D | null = obj;
     while (cur && cur.name !== 'Scene' && !cur.name.startsWith('Layer_')) {
       if (cur.name) {
-        // Three.js GLTFLoader 会将节点名中的空格替换为下划线，还原为空格以精准匹配解剖名词
         const cleaned = cur.name
           .replace(/_\d+$/, '')
           .replace(/_/g, ' ')
@@ -303,11 +466,9 @@ export class AnatomyScene {
       cur = cur.parent;
     }
 
-    // 优先返回能命中核心知识库的节点名
     for (const name of candidates) {
       if (matchOrganByMeshName(name)) return name;
     }
-    // 其次跳过泛化 Mesh 名称（如 Mesh / Object_1）
     for (const name of candidates) {
       if (!/^(mesh|object|node|primitive)/i.test(name)) return name;
     }
@@ -334,15 +495,19 @@ export class AnatomyScene {
       if (this.disposed) return;
 
       const root = gltf.scene;
+      this.layerGroups[layer].add(root);
+      root.updateMatrixWorld(true);
+
       root.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
 
-        // 向上解析真实 BodyParts3D / Z-Anatomy 解剖节点名
         const rawName = this.resolveAnatomicalName(obj);
         const isMembrane = MEMBRANE_REGEX.test(rawName);
         const matchedOrgan = matchOrganByMeshName(rawName);
         const organId = matchedOrgan?.id ?? null;
         const systemId = inferSystemId(rawName, layer, organId);
+        const genderOnly: GenderMode | undefined =
+          matchedOrgan?.genderOnly ?? (MALE_ONLY_REGEX.test(rawName) ? 'male' : undefined);
         const hex = pickAnatomicalColor(rawName, layer, organId);
 
         const isSkeleton = layer === 'skeleton';
@@ -369,13 +534,15 @@ export class AnatomyScene {
           glbLayer: layer,
           organId,
           systemId,
+          genderOnly,
           isMembrane,
+          basePosition: obj.position.clone(),
+          explodeOffset: this.computeExplodeOffset(obj, layer),
         };
         obj.userData.indexedMesh = entry;
         this.indexedMeshes.push(entry);
       });
 
-      this.layerGroups[layer].add(root);
       this.loadedLayers.add(layer);
       this.applyVisibility();
     } catch (err) {
@@ -386,13 +553,13 @@ export class AnatomyScene {
     }
   }
 
-  /** 克隆指定原始 Mesh（或关联器官组）供精细特写舞台使用 */
   public cloneStructureForCloseup(
     rawMeshName: string | null,
     organId: string | null
   ): THREE.Group | null {
     const matches = this.indexedMeshes.filter((entry) => {
       if (entry.isMembrane) return false;
+      if (entry.genderOnly && entry.genderOnly !== this.visualState.gender) return false;
       if (organId && entry.organId === organId) return true;
       if (rawMeshName && entry.rawName === rawMeshName) return true;
       return false;
@@ -442,7 +609,6 @@ export class AnatomyScene {
 
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    // 优先拾取内脏、血管与神经，其次再拾取半透明骨骼，避免外层肋骨挡住内部心脏/肺点击
     const primaryTargets: THREE.Object3D[] = [];
     const skeletonTargets: THREE.Object3D[] = [];
 
@@ -542,6 +708,8 @@ export class AnatomyScene {
 
   private isEntryVisible(entry: IndexedMesh): boolean {
     if (entry.isMembrane) return false;
+    if (entry.genderOnly && entry.genderOnly !== this.visualState.gender) return false;
+
     if (entry.glbLayer === 'skeleton') {
       return (
         this.visualState.visibleSystems.has('skeletal') &&
@@ -567,7 +735,6 @@ export class AnatomyScene {
   public setVisualState(next: SceneVisualState) {
     this.visualState = next;
 
-    // 当用户打开神经系统或骨骼系统时自动按需懒加载对应真实 GLB
     if (next.visibleSystems.has('nervous')) {
       void this.ensureLayerLoaded('nervous');
     }
@@ -585,7 +752,6 @@ export class AnatomyScene {
     this.flyTo(VIEW_PRESETS[presetId], 850);
   }
 
-  /** 根据真实 Mesh 的包围盒动态计算最佳特写相机位置并平滑飞入 */
   public flyToOrgan(organId: string) {
     const organ = ORGAN_MAP[organId];
     if (organ) {
@@ -602,7 +768,10 @@ export class AnatomyScene {
     }
 
     if (found && !box.isEmpty()) {
-      this.flyToBoundingBox(box, organId === 'kidneys' || organId === 'cerebellum' || organId === 'spinal-cord');
+      this.flyToBoundingBox(
+        box,
+        organId === 'kidneys' || organId === 'cerebellum' || organId === 'spinal-cord'
+      );
       return;
     }
 
@@ -632,12 +801,16 @@ export class AnatomyScene {
     box.getSize(size);
 
     const maxDim = Math.max(size.x, size.y, size.z, 0.12);
-    const distance = THREE.MathUtils.clamp(maxDim * 2.55, 0.42, 1.55);
+    const distance = THREE.MathUtils.clamp(maxDim * 2.55, 0.4, 1.55);
     const zSign = preferBackView ? -1 : 1;
 
     this.flyTo(
       {
-        position: [center.x + distance * 0.24, center.y + distance * 0.1, center.z + zSign * distance],
+        position: [
+          center.x + distance * 0.24,
+          center.y + distance * 0.1,
+          center.z + zSign * distance,
+        ],
         target: [center.x, center.y, center.z],
       },
       900
@@ -671,6 +844,7 @@ export class AnatomyScene {
 
   private updateVisuals(elapsedTime: number) {
     const {
+      exploded,
       selectedOrganId,
       selectedRawMeshName,
       highlightedOrganIds,
@@ -681,7 +855,23 @@ export class AnatomyScene {
     const hasFocus = Boolean(selectedOrganId || selectedRawMeshName || highlightSet.size > 0);
     const aiPulse = 0.24 + 0.14 * Math.sin(elapsedTime * 3.8);
 
+    // 爆炸视图平滑展开/收拢插值
+    const targetExplode = exploded ? 1 : 0;
+    const explodeNeedsUpdate = Math.abs(this.explodeProgress - targetExplode) > 0.001;
+    if (explodeNeedsUpdate) {
+      this.explodeProgress = THREE.MathUtils.lerp(this.explodeProgress, targetExplode, 0.11);
+      if (Math.abs(this.explodeProgress - targetExplode) < 0.002) {
+        this.explodeProgress = targetExplode;
+      }
+    }
+
     for (const entry of this.indexedMeshes) {
+      if (explodeNeedsUpdate && entry.glbLayer !== 'skeleton') {
+        entry.mesh.position
+          .copy(entry.basePosition)
+          .addScaledVector(entry.explodeOffset, this.explodeProgress);
+      }
+
       if (!entry.mesh.visible) continue;
 
       const isSelected =
@@ -736,6 +926,7 @@ export class AnatomyScene {
     const vec = new THREE.Vector3();
 
     for (const organ of ORGANS) {
+      if (organ.genderOnly && organ.genderOnly !== this.visualState.gender) continue;
       if (!this.visualState.visibleSystems.has(organ.systemId)) continue;
       if (this.visualState.hiddenOrganIds.has(organ.id)) continue;
       if (this.visualState.isolatedOrganId && this.visualState.isolatedOrganId !== organ.id) {

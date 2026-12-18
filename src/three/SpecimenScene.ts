@@ -588,6 +588,129 @@ function buildBrainSpecimen(): THREE.Group {
   return group;
 }
 
+/** 创建子宫与卵巢剖面特写（外膜 / 厚实子宫肌层 / 粉红子宫内膜 / 输卵管伞端 / 卵巢卵泡） */
+function buildUterusSpecimen(cutaway: boolean): THREE.Group {
+  const group = new THREE.Group();
+
+  // 子宫肌层外壁（前壁剖开露出内膜与宫腔）
+  const myoGeo = new THREE.SphereGeometry(
+    0.72,
+    36,
+    28,
+    cutaway ? Math.PI * 0.22 : 0,
+    cutaway ? Math.PI * 1.56 : Math.PI * 2
+  );
+  myoGeo.scale(0.92, 1.24, 0.72);
+  const myoMat = new THREE.MeshPhysicalMaterial({
+    color: '#b8536d',
+    roughness: 0.38,
+    clearcoat: 0.36,
+    side: THREE.DoubleSide,
+  });
+  const myo = new THREE.Mesh(myoGeo, myoMat);
+  myo.position.y = 0.08;
+  group.add(myo);
+
+  // 内层子宫内膜（Endometrium）与三角形宫腔
+  const endoGeo = new THREE.SphereGeometry(
+    0.48,
+    28,
+    22,
+    cutaway ? Math.PI * 0.25 : 0,
+    cutaway ? Math.PI * 1.5 : Math.PI * 2
+  );
+  endoGeo.scale(0.82, 1.15, 0.56);
+  const endoMat = new THREE.MeshPhysicalMaterial({
+    color: '#e895a8',
+    roughness: 0.32,
+    clearcoat: 0.45,
+    side: THREE.DoubleSide,
+  });
+  const endo = new THREE.Mesh(endoGeo, endoMat);
+  endo.position.y = 0.1;
+  group.add(endo);
+
+  // 宫颈下端
+  const cervix = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.42, 22), myoMat);
+  cervix.position.y = -0.82;
+  group.add(cervix);
+
+  // 双侧输卵管 + 伞端 + 杏仁状卵巢与卵泡
+  const tubeMat = new THREE.MeshPhysicalMaterial({ color: '#d48292', roughness: 0.38, clearcoat: 0.35 });
+  const ovaryMat = new THREE.MeshPhysicalMaterial({ color: '#e6b18f', roughness: 0.36, clearcoat: 0.38 });
+  const follicleMat = new THREE.MeshPhysicalMaterial({ color: '#f5d9b8', roughness: 0.25, clearcoat: 0.5 });
+
+  ([-1, 1] as const).forEach((side) => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.48, 0.52, 0),
+      new THREE.Vector3(side * 0.95, 0.68, -0.06),
+      new THREE.Vector3(side * 1.28, 0.46, -0.14),
+      new THREE.Vector3(side * 1.24, 0.18, -0.1),
+    ]);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.085, 14, false), tubeMat));
+
+    const ovary = new THREE.Mesh(new THREE.SphereGeometry(0.24, 22, 18), ovaryMat);
+    ovary.scale.set(1.25, 0.82, 0.72);
+    ovary.position.set(side * 1.08, 0.18, -0.06);
+    group.add(ovary);
+
+    // 卵巢表面可见发育中的卵泡
+    for (let k = 0; k < 4; k++) {
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), follicleMat);
+      f.position.set(
+        side * (1.02 + (k % 2) * 0.14),
+        0.14 + Math.floor(k / 2) * 0.12,
+        0.09
+      );
+      group.add(f);
+    }
+  });
+
+  return group;
+}
+
+/** 创建前列腺剖面与贯穿尿道特写（外周带 / 移行带 / 后尿道） */
+function buildProstateSpecimen(cutaway: boolean): THREE.Group {
+  const group = new THREE.Group();
+
+  const peripheralGeo = new THREE.SphereGeometry(
+    0.76,
+    34,
+    26,
+    cutaway ? Math.PI * 0.25 : 0,
+    cutaway ? Math.PI * 1.5 : Math.PI * 2
+  );
+  peripheralGeo.scale(1.12, 0.92, 0.88);
+  const peripheralMat = new THREE.MeshPhysicalMaterial({
+    color: '#c47b82',
+    roughness: 0.42,
+    side: THREE.DoubleSide,
+  });
+  group.add(new THREE.Mesh(peripheralGeo, peripheralMat));
+
+  // 中央移行带
+  const transitionGeo = new THREE.SphereGeometry(
+    0.46,
+    26,
+    20,
+    cutaway ? Math.PI * 0.25 : 0,
+    cutaway ? Math.PI * 1.5 : Math.PI * 2
+  );
+  const transitionMat = new THREE.MeshPhysicalMaterial({
+    color: '#e0a6ac',
+    roughness: 0.36,
+    side: THREE.DoubleSide,
+  });
+  group.add(new THREE.Mesh(transitionGeo, transitionMat));
+
+  // 中央贯穿的前列腺部尿道
+  const urethraMat = new THREE.MeshPhysicalMaterial({ color: '#d9c094', roughness: 0.34, clearcoat: 0.4 });
+  const urethra = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 1.85, 20), urethraMat);
+  group.add(urethra);
+
+  return group;
+}
+
 export class SpecimenScene {
   private container: HTMLElement;
   private scene: THREE.Scene;
@@ -736,6 +859,12 @@ export class SpecimenScene {
         break;
       case 'brain':
         this.contentGroup.add(buildBrainSpecimen());
+        break;
+      case 'uterus':
+        this.contentGroup.add(buildUterusSpecimen(options.cutaway));
+        break;
+      case 'prostate':
+        this.contentGroup.add(buildProstateSpecimen(options.cutaway));
         break;
       default: {
         // 默认若无专用微观模型则展示真实克隆 Mesh
