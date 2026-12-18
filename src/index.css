@@ -1762,3 +1762,314 @@ code {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
 }
+
+/* ================= 真实 GLB 加载提示 & 精细剖面/血管壁特写实验室 ================= */
+
+.loading-pill {
+  position: fixed;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-strong);
+  border: 1px solid rgba(45, 212, 191, 0.3);
+  font-size: 12px;
+  color: var(--text-primary);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(14px);
+}
+
+.spin-icon {
+  color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+.sidebar-footer-credit {
+  padding: 9px 14px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.btn-specimen-cta {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: #05221e;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  transition: filter 0.16s, transform 0.16s;
+}
+
+.btn-specimen-cta:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.mini-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mini-layer-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-hairline);
+}
+
+.tissue-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.mini-layer-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mini-layer-desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+/* 精细解剖特写实验室全屏弹窗 */
+.specimen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 9, 15, 0.88);
+}
+
+.specimen-stage {
+  width: 100%;
+  max-width: 1140px;
+  height: min(86vh, 760px);
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  border-radius: 20px;
+  background: radial-gradient(circle at 38% 42%, #19283a 0%, #0e1520 55%, #090e16 100%);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.specimen-viewport-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.specimen-topbar {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  right: 18px;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.specimen-topbar > * {
+  pointer-events: auto;
+}
+
+.specimen-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.specimen-title-block h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.specimen-raw-name {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.specimen-canvas {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.specimen-controls {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--border-hairline);
+  backdrop-filter: blur(16px);
+}
+
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.segmented-control button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.segmented-control button.is-active {
+  background: var(--accent);
+  color: #05221e;
+  font-weight: 600;
+}
+
+.segmented-control button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.specimen-info-col {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  background: rgba(12, 18, 28, 0.88);
+  border-left: 1px solid var(--border-hairline);
+  overflow-y: auto;
+}
+
+.specimen-info-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.specimen-desc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.tissue-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.tissue-layer-card {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-hairline);
+}
+
+.tissue-layer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tissue-layer-title .tissue-swatch {
+  margin-top: 0;
+}
+
+.tissue-layer-en {
+  margin-top: 2px;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tissue-layer-desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+  .specimen-overlay {
+    padding: 0;
+  }
+
+  .specimen-stage {
+    height: 100%;
+    max-width: none;
+    border-radius: 0;
+    grid-template-columns: 1fr;
+    grid-template-rows: 54% 46%;
+  }
+
+  .specimen-info-col {
+    border-left: none;
+    border-top: 1px solid var(--border-hairline);
+    padding: 14px;
+  }
+}

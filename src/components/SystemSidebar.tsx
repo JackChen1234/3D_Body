@@ -19,11 +19,11 @@ interface SystemSidebarProps {
   isolatedOrganId: string | null;
   hiddenOrganIds: Set<string>;
   visibleSystems: Set<BodySystemId>;
-  shellOpacity: number;
+  skeletonOpacity: number;
   onSelectOrgan: (organId: string) => void;
   onToggleSystem: (systemId: BodySystemId) => void;
   onToggleOrganHidden: (organId: string) => void;
-  onChangeShellOpacity: (opacity: number) => void;
+  onChangeSkeletonOpacity: (opacity: number) => void;
   onRestoreAll: () => void;
 }
 
@@ -35,25 +35,26 @@ export function SystemSidebar({
   isolatedOrganId,
   hiddenOrganIds,
   visibleSystems,
-  shellOpacity,
+  skeletonOpacity,
   onSelectOrgan,
   onToggleSystem,
   onToggleOrganHidden,
-  onChangeShellOpacity,
+  onChangeSkeletonOpacity,
   onRestoreAll,
 }: SystemSidebarProps) {
   const [expanded, setExpanded] = useState<Record<BodySystemId, boolean>>({
-    nervous: true,
     circulatory: true,
     respiratory: true,
     digestive: true,
-    urinary: true,
+    urinary: false,
+    nervous: false,
+    skeletal: false,
   });
 
   const hasCustomVisibility =
     hiddenOrganIds.size > 0 ||
     isolatedOrganId !== null ||
-    visibleSystems.size < BODY_SYSTEMS.length;
+    visibleSystems.size < 5;
 
   const toggleExpand = (id: BodySystemId) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -65,12 +66,12 @@ export function SystemSidebar({
       <aside
         id="system-sidebar"
         className={`sidebar-panel ${open ? 'is-open' : ''}`}
-        aria-label="生理系统与器官目录"
+        aria-label="生理系统与真实解剖图层"
       >
         <div className="sidebar-header">
           <div className="sidebar-title-group">
             <Layers size={16} className="accent-icon" />
-            <span>生理系统图层</span>
+            <span>真实解剖图层</span>
           </div>
           <div className="sidebar-header-actions">
             {hasCustomVisibility && (
@@ -78,7 +79,7 @@ export function SystemSidebar({
                 type="button"
                 className="text-action-btn"
                 onClick={onRestoreAll}
-                title="恢复全部器官与系统显示"
+                title="恢复默认显示状态"
               >
                 <RotateCcw size={13} />
                 <span>恢复全部</span>
@@ -95,26 +96,26 @@ export function SystemSidebar({
           </div>
         </div>
 
-        {/* 人体外壳透明度滑块 */}
+        {/* 骨骼轮廓透视滑块 */}
         <div className="shell-slider-box">
           <div className="shell-slider-header">
-            <span>人体轮廓透视</span>
-            <span className="shell-slider-value">{Math.round(shellOpacity * 100)}%</span>
+            <span>骨骼参照透视</span>
+            <span className="shell-slider-value">{Math.round(skeletonOpacity * 100)}%</span>
           </div>
           <input
             id="shell-opacity-slider"
             type="range"
             min={0}
-            max={0.55}
+            max={0.85}
             step={0.01}
-            value={shellOpacity}
-            onChange={(e) => onChangeShellOpacity(parseFloat(e.target.value))}
+            value={skeletonOpacity}
+            onChange={(e) => onChangeSkeletonOpacity(parseFloat(e.target.value))}
             className="range-slider"
-            aria-label="调节半透明人体外壳透明度"
+            aria-label="调节真实骨骼参照层透明度"
           />
         </div>
 
-        {/* 生理系统树 */}
+        {/* 6 大真实生理系统树 */}
         <div className="sidebar-tree">
           {BODY_SYSTEMS.map((sys) => {
             const sysOrgans = ORGANS.filter((o) => o.systemId === sys.id);
@@ -129,12 +130,23 @@ export function SystemSidebar({
                     className="system-expand-btn"
                     onClick={() => toggleExpand(sys.id)}
                   >
-                    {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    {sysOrgans.length > 0 ? (
+                      isExpanded ? (
+                        <ChevronDown size={14} />
+                      ) : (
+                        <ChevronRight size={14} />
+                      )
+                    ) : (
+                      <span style={{ width: 14, display: 'inline-block' }} />
+                    )}
                     <span className="system-color-dot" style={{ backgroundColor: sys.color }} />
                     <span className="system-name">{sys.name}</span>
-                    <span className="system-count">{sysOrgans.length}</span>
+                    <span className="system-count">
+                      {sys.id === 'skeletal' ? '277 骨' : sysOrgans.length}
+                    </span>
                   </button>
                   <button
+                    id={`toggle-system-${sys.id}`}
                     type="button"
                     className="icon-btn subtle"
                     onClick={() => onToggleSystem(sys.id)}
@@ -145,7 +157,7 @@ export function SystemSidebar({
                   </button>
                 </div>
 
-                {isExpanded && (
+                {isExpanded && sysOrgans.length > 0 && (
                   <div className="organ-list">
                     {sysOrgans.map((organ) => {
                       const isSelected = selectedOrganId === organ.id;
@@ -195,6 +207,10 @@ export function SystemSidebar({
               </div>
             );
           })}
+        </div>
+
+        <div className="sidebar-footer-credit">
+          3D 数据源：BodyParts3D / Z-Anatomy (CC BY-SA 4.0)
         </div>
       </aside>
     </>

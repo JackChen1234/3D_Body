@@ -1,40 +1,74 @@
-import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { Loader2 } from 'lucide-react';
 import { ORGAN_MAP } from '../data/organs';
-import type { ViewPresetId } from '../types/anatomy';
+import type { GLBLayerId, ViewPresetId } from '../types/anatomy';
 import {
   AnatomyScene,
   type HoverPayload,
   type LabelProjection,
+  type LoadingState,
   type SceneVisualState,
+  type SelectPayload,
 } from '../three/AnatomyScene';
+import { translateAnatomicalName } from '../utils/anatomyTranslator';
 
 export interface AnatomyViewportHandle {
   flyToOrgan: (organId: string) => void;
+  flyToRawMesh: (rawMeshName: string) => void;
   flyToPreset: (presetId: ViewPresetId) => void;
+  cloneStructureForCloseup: (rawMeshName: string | null, organId: string | null) => THREE.Group | null;
 }
 
 interface AnatomyViewportProps {
   visualState: SceneVisualState;
-  onSelectOrgan: (organId: string | null) => void;
+  paused?: boolean;
+  onSelectStructure: (payload: SelectPayload | null) => void;
+  onDoubleClickStructure: (payload: SelectPayload) => void;
 }
 
+const LAYER_LABELS: Record<GLBLayerId, string> = {
+  organs: '真实内脏器官',
+  vascular: '动静脉血管网',
+  skeleton: '骨骼参照',
+  nervous: '神经系统',
+};
+
 export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewportProps>(
-  function AnatomyViewport({ visualState, onSelectOrgan }, ref) {
+  function AnatomyViewport({ visualState, paused = false, onSelectStructure, onDoubleClickStructure }, ref) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const sceneRef = useRef<AnatomyScene | null>(null);
-    const labelsLayerRef = useRef<HTMLDivElement | null>(null);
-    const onSelectRef = useRef(onSelectOrgan);
-    onSelectRef.current = onSelectOrgan;
 
-    const [hoverState, setHoverState] = useState<HoverPayload>({ organId: null, x: 0, y: 0 });
+    const onSelectRef = useRef(onSelectStructure);
+    onSelectRef.current = onSelectStructure;
+    const onDblClickRef = useRef(onDoubleClickStructure);
+    onDblClickRef.current = onDoubleClickStructure;
+
+    const [hoverState, setHoverState] = useState<HoverPayload>({
+      rawMeshName: null,
+      organId: null,
+      glbLayer: null,
+      x: 0,
+      y: 0,
+    });
     const [labelItems, setLabelItems] = useState<LabelProjection[]>([]);
+    const [loadingState, setLoadingState] = useState<LoadingState>({
+      loadingLayers: ['organs', 'vascular', 'skeleton'],
+      loadedLayers: [],
+    });
 
     useImperativeHandle(ref, () => ({
       flyToOrgan(organId: string) {
         sceneRef.current?.flyToOrgan(organId);
       },
+      flyToRawMesh(rawMeshName: string) {
+        sceneRef.current?.flyToRawMesh(rawMeshName);
+      },
       flyToPreset(presetId: ViewPresetId) {
         sceneRef.current?.flyToPreset(presetId);
+      },
+      cloneStructureForCloseup(rawMeshName, organId) {
+        return sceneRef.current?.cloneStructureForCloseup(rawMeshName, organId) ?? null;
       },
     }));
 
@@ -48,16 +82,21 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
         onHover(payload) {
           setHoverState(payload);
         },
-        onSelect(organId) {
-          onSelectRef.current(organId);
+        onSelect(payload) {
+          onSelectRef.current(payload);
+        },
+        onDoubleClick(payload) {
+          onDblClickRef.current(payload);
         },
         onLabelsUpdate(labels) {
-          // 节流同步 3D 标注坐标，保持丝滑且低 CPU 占用
           const now = performance.now();
           if (now - lastLabelSync > 32) {
             lastLabelSync = now;
             setLabelItems(labels);
           }
+        },
+        onLoadingChange(state) {
+          setLoadingState(state);
         },
       });
 
@@ -76,7 +115,26 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
       }
     }, [visualState]);
 
+    useEffect(() => {
+      sceneRef.current?.setPaused(paused);
+    }, [paused]);
+
     const hoveredOrgan = hoverState.organId ? ORGAN_MAP[hoverState.organId] : null;
+    const hoverTitle = hoveredOrgan
+      ? hoveredOrgan.name
+      : hoverState.rawMeshName
+      ? translateAnatomicalName(hoverState.rawMeshName)
+      : null;
+    const hoverSub = hoverState.rawMeshName || '';
+    const hoverColor =
+      hoveredOrgan?.color ??
+      (hoverState.glbLayer === 'vascular'
+        ? /(vein|vena cava|sinus)/i.test(hoverSub)
+          ? '#3b73b5'
+          : '#d93838'
+        : hoverState.glbLayer === 'nervous'
+        ? '#e0be6e'
+        : '#9fb7cc');
 
     return (
       <div className="viewport-root">
@@ -84,12 +142,23 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
           id="anatomy-canvas-container"
           ref={containerRef}
           className="viewport-canvas"
-          aria-label="3D 人体器官交互画布"
+          aria-label="真实人体 3D 器官与血管交互画布"
         />
 
-        {/* 3D 器官空间标注覆盖层 */}
+        {/* GLB 模型异步加载状态轻量提示 */}
+        {loadingState.loadingLayers.length > 0 && (
+          <div className="loading-pill" role="status">
+            <Loader2 size={14} className="spin-icon" />
+            <span>
+              正在加载真实 3D 数据：
+              {loadingState.loadingLayers.map((l) => LAYER_LABELS[l]).join(' · ')}
+            </span>
+          </div>
+        )}
+
+        {/* 3D 空间名称标注覆盖层 */}
         {visualState.showLabels && (
-          <div ref={labelsLayerRef} className="labels-overlay">
+          <div className="labels-overlay">
             {labelItems.map(
               (item) =>
                 item.visible && (
@@ -100,7 +169,13 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
                     style={{
                       transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
                     }}
-                    onClick={() => onSelectOrgan(item.organId)}
+                    onClick={() =>
+                      onSelectStructure({
+                        rawMeshName: item.name,
+                        organId: item.organId,
+                        glbLayer: ORGAN_MAP[item.organId]?.glbLayer ?? 'organs',
+                      })
+                    }
                   >
                     <span className="organ-3d-dot" />
                     <span>{item.name}</span>
@@ -110,17 +185,17 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
           </div>
         )}
 
-        {/* 桌面端悬停器官名称气泡 */}
-        {hoveredOrgan && (
+        {/* 桌面端悬停真实解剖结构名称气泡 */}
+        {hoverTitle && (
           <div
             className="hover-tooltip"
             style={{
               transform: `translate3d(${hoverState.x + 16}px, ${hoverState.y - 12}px, 0)`,
             }}
           >
-            <span className="hover-tooltip-dot" style={{ backgroundColor: hoveredOrgan.color }} />
-            <span className="hover-tooltip-zh">{hoveredOrgan.name}</span>
-            <span className="hover-tooltip-en">{hoveredOrgan.englishName}</span>
+            <span className="hover-tooltip-dot" style={{ backgroundColor: hoverColor }} />
+            <span className="hover-tooltip-zh">{hoverTitle}</span>
+            {hoverSub && <span className="hover-tooltip-en">{hoverSub}</span>}
           </div>
         )}
       </div>

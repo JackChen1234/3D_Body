@@ -9,16 +9,18 @@ import {
   EyeOff,
   Focus,
   HeartPulse,
+  Layers,
   Lightbulb,
   MapPin,
+  Microscope,
   Sparkles,
   X,
 } from 'lucide-react';
 import { ORGAN_MAP } from '../data/organs';
-import type { OrganData, SymptomAnalysisResult } from '../types/anatomy';
+import type { SelectedStructure, SymptomAnalysisResult } from '../types/anatomy';
 
 interface DetailPanelProps {
-  selectedOrgan: OrganData | null;
+  selectedStructure: SelectedStructure | null;
   aiResult: SymptomAnalysisResult | null;
   aiError: string | null;
   isAnalyzing: boolean;
@@ -26,16 +28,17 @@ interface DetailPanelProps {
   isolatedOrganId: string | null;
   onSwitchTab: (tab: 'organ' | 'ai') => void;
   onClose: () => void;
-  onFocusOrgan: (organId: string) => void;
+  onFocusStructure: () => void;
   onSelectOrgan: (organId: string) => void;
   onToggleIsolate: (organId: string) => void;
   onHideOrgan: (organId: string) => void;
   onHighlightAllAIOrgans: () => void;
+  onOpenSpecimen: () => void;
   onOpenAISettings: () => void;
 }
 
 export function DetailPanel({
-  selectedOrgan,
+  selectedStructure,
   aiResult,
   aiError,
   isAnalyzing,
@@ -43,26 +46,49 @@ export function DetailPanel({
   isolatedOrganId,
   onSwitchTab,
   onClose,
-  onFocusOrgan,
+  onFocusStructure,
   onSelectOrgan,
   onToggleIsolate,
   onHideOrgan,
   onHighlightAllAIOrgans,
+  onOpenSpecimen,
   onOpenAISettings,
 }: DetailPanelProps) {
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
-  const hasContent = Boolean(selectedOrgan || aiResult || aiError || isAnalyzing);
+  const hasContent = Boolean(selectedStructure || aiResult || aiError || isAnalyzing);
   if (!hasContent) return null;
 
   const showingAI = activeTab === 'ai' && (isAnalyzing || aiResult || aiError);
-  const isIsolated = selectedOrgan ? isolatedOrganId === selectedOrgan.id : false;
+  const organ = selectedStructure?.organ ?? null;
+  const isIsolated = organ ? isolatedOrganId === organ.id : false;
+
+  const specimenBtnLabel =
+    selectedStructure?.specimenType === 'artery'
+      ? '放大查看动脉三层血管壁与血流'
+      : selectedStructure?.specimenType === 'vein'
+      ? '放大查看静脉血管壁与静脉瓣'
+      : selectedStructure?.specimenType === 'heart'
+      ? '放大查看心脏四腔室剖面特写'
+      : selectedStructure?.specimenType === 'kidney'
+      ? '放大查看肾脏冠状剖面与肾盂'
+      : selectedStructure?.specimenType === 'lung'
+      ? '放大查看肺泡囊与毛细血管网'
+      : selectedStructure?.specimenType === 'liver'
+      ? '放大查看肝小叶与门管三联管'
+      : selectedStructure?.specimenType === 'stomach'
+      ? '放大查看胃壁四层与黏膜皱襞'
+      : selectedStructure?.specimenType === 'intestine'
+      ? '放大查看小肠绒毛与微血管网'
+      : selectedStructure?.specimenType === 'brain'
+      ? '放大查看脑皮层灰白质与微血管'
+      : '放大检视真实 3D 精细模型';
 
   return (
     <section
       id="detail-panel"
       className={`detail-panel ${mobileExpanded ? 'is-expanded-mobile' : ''}`}
-      aria-label={showingAI ? 'AI 症状分析结果' : '器官科普详情'}
+      aria-label={showingAI ? 'AI 症状分析结果' : '器官与组织科普详情'}
     >
       {/* 移动端顶部上拉手柄 */}
       <button
@@ -88,7 +114,7 @@ export function DetailPanel({
       {/* 顶部模式切换与关闭栏 */}
       <div className="detail-topbar">
         <div className="detail-tab-group">
-          {aiResult && selectedOrgan && activeTab === 'organ' && (
+          {aiResult && selectedStructure && activeTab === 'organ' && (
             <button
               type="button"
               className="back-to-ai-btn"
@@ -103,13 +129,24 @@ export function DetailPanel({
               <Sparkles size={14} className="accent-icon" />
               AI 智能症状分析
             </span>
-          ) : selectedOrgan ? (
+          ) : selectedStructure ? (
             <span className="detail-system-pill">
               <span
                 className="detail-system-dot"
-                style={{ backgroundColor: selectedOrgan.color }}
+                style={{
+                  backgroundColor:
+                    organ?.color ??
+                    (selectedStructure.glbLayer === 'vascular' ? '#dc5b5b' : '#2dd4bf'),
+                }}
               />
-              {selectedOrgan.systemName}
+              {organ?.systemName ??
+                (selectedStructure.glbLayer === 'vascular'
+                  ? '循环与血管系统'
+                  : selectedStructure.glbLayer === 'nervous'
+                  ? '神经系统'
+                  : selectedStructure.glbLayer === 'skeleton'
+                  ? '骨骼系统'
+                  : '精细内脏组织')}
             </span>
           ) : null}
         </div>
@@ -169,13 +206,11 @@ export function DetailPanel({
                   </button>
                 </div>
 
-                {/* 问题分析总结 */}
                 <div className="detail-block">
                   <h3 className="block-title">综合分析总结</h3>
                   <p className="block-text">{aiResult.summary}</p>
                 </div>
 
-                {/* 可点击定位的相关器官 */}
                 {aiResult.relatedOrgans.length > 0 && (
                   <div className="detail-block">
                     <div className="block-title-row">
@@ -192,8 +227,8 @@ export function DetailPanel({
                     </div>
                     <div className="ai-organ-cards">
                       {aiResult.relatedOrgans.map((rec) => {
-                        const organ = ORGAN_MAP[rec.organId];
-                        if (!organ) return null;
+                        const recOrgan = ORGAN_MAP[rec.organId];
+                        if (!recOrgan) return null;
                         return (
                           <button
                             key={rec.organId}
@@ -205,9 +240,9 @@ export function DetailPanel({
                               <div className="ai-organ-card-name">
                                 <span
                                   className="organ-mini-dot"
-                                  style={{ backgroundColor: organ.color }}
+                                  style={{ backgroundColor: recOrgan.color }}
                                 />
-                                <span>{organ.name}</span>
+                                <span>{recOrgan.name}</span>
                                 <span
                                   className={`relevance-tag ${
                                     rec.relevance === 'high' ? 'is-high' : 'is-medium'
@@ -228,7 +263,6 @@ export function DetailPanel({
                   </div>
                 )}
 
-                {/* 可能原因归纳 */}
                 {aiResult.possibleCauses.length > 0 && (
                   <div className="detail-block">
                     <h3 className="block-title">常见可能原因</h3>
@@ -240,13 +274,11 @@ export function DetailPanel({
                   </div>
                 )}
 
-                {/* 日常护理建议 */}
                 <div className="detail-block">
                   <h3 className="block-title">日常观察与缓解建议</h3>
                   <p className="block-text">{aiResult.careTips}</p>
                 </div>
 
-                {/* 就医红旗警示 */}
                 <div className="redflag-box">
                   <div className="redflag-header">
                     <AlertTriangle size={14} />
@@ -259,121 +291,166 @@ export function DetailPanel({
               </>
             )}
           </div>
-        ) : selectedOrgan ? (
+        ) : selectedStructure ? (
           <div className="organ-detail-body">
-            {/* 器官标题 */}
+            {/* 标题区 */}
             <div className="organ-hero">
-              <h2 className="organ-title">{selectedOrgan.name}</h2>
+              <h2 className="organ-title">{selectedStructure.displayName}</h2>
               <div className="organ-subtitle">
-                {selectedOrgan.englishName} · <em>{selectedOrgan.latinName}</em>
+                {organ ? (
+                  <>
+                    {organ.englishName} · <em>{organ.latinName}</em>
+                  </>
+                ) : (
+                  <em>{selectedStructure.rawMeshName}</em>
+                )}
               </div>
-              <p className="organ-summary">{selectedOrgan.summary}</p>
+              <p className="organ-summary">{selectedStructure.description}</p>
             </div>
+
+            {/* 核心亮点入口：一键放大进入高精 3D 剖面 / 血管壁特写实验室 */}
+            <button
+              id="open-specimen-btn"
+              type="button"
+              className="btn-specimen-cta"
+              onClick={onOpenSpecimen}
+            >
+              <Microscope size={16} />
+              <span>{specimenBtnLabel}</span>
+            </button>
 
             {/* 快捷 3D 操作栏 */}
             <div className="organ-action-row">
               <button
                 type="button"
                 className="action-pill"
-                onClick={() => onFocusOrgan(selectedOrgan.id)}
+                onClick={onFocusStructure}
               >
                 <Crosshair size={14} />
                 <span>聚焦视角</span>
               </button>
-              <button
-                type="button"
-                className={`action-pill ${isIsolated ? 'is-active' : ''}`}
-                onClick={() => onToggleIsolate(selectedOrgan.id)}
-              >
-                <Focus size={14} />
-                <span>{isIsolated ? '退出单独查看' : '单独查看'}</span>
-              </button>
-              <button
-                type="button"
-                className="action-pill"
-                onClick={() => onHideOrgan(selectedOrgan.id)}
-              >
-                {isIsolated ? <Eye size={14} /> : <EyeOff size={14} />}
-                <span>隐藏此器官</span>
-              </button>
+              {organ && (
+                <>
+                  <button
+                    type="button"
+                    className={`action-pill ${isIsolated ? 'is-active' : ''}`}
+                    onClick={() => onToggleIsolate(organ.id)}
+                  >
+                    <Focus size={14} />
+                    <span>{isIsolated ? '退出单独查看' : '单独查看'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="action-pill"
+                    onClick={() => onHideOrgan(organ.id)}
+                  >
+                    {isIsolated ? <Eye size={14} /> : <EyeOff size={14} />}
+                    <span>隐藏此器官</span>
+                  </button>
+                </>
+              )}
             </div>
 
-            {/* 基础解剖档案 */}
-            <div className="detail-block">
-              <h3 className="block-title">
-                <MapPin size={13} />
-                <span>解剖位置与参数</span>
-              </h3>
-              <p className="block-text">{selectedOrgan.location}</p>
-              <div className="metrics-grid">
-                <div className="metric-item">
-                  <span className="metric-label">形态尺寸</span>
-                  <span className="metric-value">{selectedOrgan.metrics.size}</span>
-                </div>
-                <div className="metric-item">
-                  <span className="metric-label">参考重量</span>
-                  <span className="metric-value">{selectedOrgan.metrics.weight}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* 核心功能 */}
-            <div className="detail-block">
-              <h3 className="block-title">核心生理功能</h3>
-              <ul className="bullet-list">
-                {selectedOrgan.functions.map((fn, idx) => (
-                  <li key={idx}>{fn}</li>
-                ))}
-              </ul>
-            </div>
-
-            {/* 毗邻与协同器官 */}
-            {selectedOrgan.relatedOrgans.length > 0 && (
+            {/* 组织分层与微观结构预览 */}
+            {selectedStructure.tissueLayers.length > 0 && (
               <div className="detail-block">
-                <h3 className="block-title">毗邻与协同器官</h3>
-                <div className="related-chip-row">
-                  {selectedOrgan.relatedOrgans.map((relId) => {
-                    const rel = ORGAN_MAP[relId];
-                    if (!rel) return null;
-                    return (
-                      <button
-                        key={relId}
-                        type="button"
-                        className="related-organ-chip"
-                        onClick={() => onSelectOrgan(relId)}
-                      >
-                        <span
-                          className="chip-dot"
-                          style={{ backgroundColor: rel.color }}
-                        />
-                        <span>{rel.name}</span>
-                      </button>
-                    );
-                  })}
+                <h3 className="block-title">
+                  <Layers size={13} />
+                  <span>微观组织分层结构</span>
+                </h3>
+                <div className="mini-layer-list">
+                  {selectedStructure.tissueLayers.map((layer) => (
+                    <div key={layer.name} className="mini-layer-item">
+                      <span
+                        className="tissue-swatch"
+                        style={{ backgroundColor: layer.color }}
+                      />
+                      <div>
+                        <div className="mini-layer-name">{layer.name}</div>
+                        <div className="mini-layer-desc">{layer.description}</div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            {/* 健康护养贴士 */}
-            <div className="detail-block">
-              <h3 className="block-title">
-                <HeartPulse size={13} />
-                <span>健康护养贴士</span>
-              </h3>
-              <p className="block-text">{selectedOrgan.healthTips}</p>
-            </div>
+            {/* 仅核心知识库条目包含完整解剖档案/功能/护养/冷知识 */}
+            {organ && (
+              <>
+                <div className="detail-block">
+                  <h3 className="block-title">
+                    <MapPin size={13} />
+                    <span>解剖位置与参数</span>
+                  </h3>
+                  <p className="block-text">{organ.location}</p>
+                  <div className="metrics-grid">
+                    <div className="metric-item">
+                      <span className="metric-label">形态尺寸</span>
+                      <span className="metric-value">{organ.metrics.size}</span>
+                    </div>
+                    <div className="metric-item">
+                      <span className="metric-label">参考参数</span>
+                      <span className="metric-value">{organ.metrics.weight}</span>
+                    </div>
+                  </div>
+                </div>
 
-            {/* 趣味冷知识 */}
-            <div className="funfact-box">
-              <div className="funfact-header">
-                <Lightbulb size={14} />
-                <span>趣味冷知识</span>
-              </div>
-              <p>{selectedOrgan.funFact}</p>
-            </div>
+                <div className="detail-block">
+                  <h3 className="block-title">核心生理功能</h3>
+                  <ul className="bullet-list">
+                    {organ.functions.map((fn, idx) => (
+                      <li key={idx}>{fn}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                {organ.relatedOrgans.length > 0 && (
+                  <div className="detail-block">
+                    <h3 className="block-title">毗邻与协同结构</h3>
+                    <div className="related-chip-row">
+                      {organ.relatedOrgans.map((relId) => {
+                        const rel = ORGAN_MAP[relId];
+                        if (!rel) return null;
+                        return (
+                          <button
+                            key={relId}
+                            type="button"
+                            className="related-organ-chip"
+                            onClick={() => onSelectOrgan(relId)}
+                          >
+                            <span
+                              className="chip-dot"
+                              style={{ backgroundColor: rel.color }}
+                            />
+                            <span>{rel.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="detail-block">
+                  <h3 className="block-title">
+                    <HeartPulse size={13} />
+                    <span>健康护养贴士</span>
+                  </h3>
+                  <p className="block-text">{organ.healthTips}</p>
+                </div>
+
+                <div className="funfact-box">
+                  <div className="funfact-header">
+                    <Lightbulb size={14} />
+                    <span>趣味冷知识</span>
+                  </div>
+                  <p>{organ.funFact}</p>
+                </div>
+              </>
+            )}
 
             <p className="disclaimer-note">
-              内容仅供医学科普与解剖学习参考，不作为临床医疗诊断依据。
+              3D 解剖数据源自 BodyParts3D / Z-Anatomy (CC BY-SA 4.0)，内容仅供医学科普与学习参考，不作为临床诊断依据。
             </p>
           </div>
         ) : null}

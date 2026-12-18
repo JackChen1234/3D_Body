@@ -2,24 +2,32 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ORGANS, ORGAN_MAP, VIEW_PRESETS } from '../data/organs';
-import type { BodySystemId, CameraPreset, ViewPresetId } from '../types/anatomy';
-import { createBodyShell, type BodyShellRig } from './bodyShell';
-import { createProceduralOrgans, type OrganMeshRig } from './organModels';
+import type { BodySystemId, CameraPreset, GLBLayerId, ViewPresetId } from '../types/anatomy';
+import { matchOrganByMeshName } from '../utils/anatomyTranslator';
 
 export interface SceneVisualState {
   selectedOrganId: string | null;
+  selectedRawMeshName: string | null;
   highlightedOrganIds: string[];
   isolatedOrganId: string | null;
   hiddenOrganIds: Set<string>;
   visibleSystems: Set<BodySystemId>;
-  shellOpacity: number;
+  skeletonOpacity: number;
   showLabels: boolean;
 }
 
 export interface HoverPayload {
+  rawMeshName: string | null;
   organId: string | null;
+  glbLayer: GLBLayerId | null;
   x: number;
   y: number;
+}
+
+export interface SelectPayload {
+  rawMeshName: string;
+  organId: string | null;
+  glbLayer: GLBLayerId;
 }
 
 export interface LabelProjection {
@@ -31,6 +39,11 @@ export interface LabelProjection {
   active: boolean;
 }
 
+export interface LoadingState {
+  loadingLayers: GLBLayerId[];
+  loadedLayers: GLBLayerId[];
+}
+
 interface CameraFlight {
   startPos: THREE.Vector3;
   endPos: THREE.Vector3;
@@ -38,6 +51,75 @@ interface CameraFlight {
   endTarget: THREE.Vector3;
   startTime: number;
   duration: number;
+}
+
+interface IndexedMesh {
+  mesh: THREE.Mesh;
+  material: THREE.MeshPhysicalMaterial;
+  rawName: string;
+  glbLayer: GLBLayerId;
+  organId: string | null;
+  systemId: BodySystemId;
+  isMembrane: boolean;
+}
+
+const GLB_URLS: Record<GLBLayerId, string> = {
+  organs: '/models/organs.glb',
+  vascular: '/models/vascular.glb',
+  skeleton: '/models/skeleton.glb',
+  nervous: '/models/nervous.glb',
+};
+
+const MEMBRANE_REGEX =
+  /^(Pleura|Greater omentum|Lesser omentum|Mesocolon|Meso-appendix|Spinal dura|Falx cerebri|Tentorium cerebelli)/i;
+
+function pickAnatomicalColor(rawName: string, layer: GLBLayerId, organId: string | null): string {
+  if (organId && ORGAN_MAP[organId]) {
+    // 血管系统内区分动脉鲜红、静脉深蓝、心脏深红
+    if (layer === 'vascular') {
+      if (/(vein|vena cava|sinus)/i.test(rawName)) return '#346ba8';
+      if (/(atrium|ventricle|papillary)/i.test(rawName)) return '#b8323c';
+      return '#d63b40';
+    }
+    return ORGAN_MAP[organId].color;
+  }
+
+  const lower = rawName.toLowerCase();
+  if (layer === 'vascular') {
+    if (/(vein|vena cava|sinus)/.test(lower)) return '#346ba8';
+    if (/(atrium|ventricle|papillary)/.test(lower)) return '#b8323c';
+    return '#d63b40';
+  }
+  if (layer === 'skeleton') return '#d4dde6';
+  if (layer === 'nervous') {
+    if (/(nerve|ganglion|plexus|root|trunk|cord)/.test(lower)) return '#e0be6e';
+    return '#d8ab92';
+  }
+  // organs.glb 内其他精细组织
+  if (/(lung)/.test(lower)) return '#d48d8d';
+  if (/(bronchus|trachea)/.test(lower)) return '#8db5c4';
+  if (/(liver)/.test(lower)) return '#8f4438';
+  if (/(gallbladder|bile)/.test(lower)) return '#5b8a4e';
+  if (/(stomach|oesophagus)/.test(lower)) return '#cf7d65';
+  if (/(colon|appendix|taenia)/.test(lower)) return '#b87c6a';
+  if (/(duodenum|jejunum|ileum)/.test(lower)) return '#d49a80';
+  if (/(kidney|renal|ureter)/.test(lower)) return '#96564b';
+  if (/(pancreas)/.test(lower)) return '#d8b467';
+  if (/(thyroid|parathyroid|gland)/.test(lower)) return '#c97b84';
+  return '#c78c7d';
+}
+
+function inferSystemId(rawName: string, layer: GLBLayerId, organId: string | null): BodySystemId {
+  if (organId && ORGAN_MAP[organId]) return ORGAN_MAP[organId].systemId;
+  if (layer === 'vascular') return 'circulatory';
+  if (layer === 'nervous') return 'nervous';
+  if (layer === 'skeleton') return 'skeletal';
+  const lower = rawName.toLowerCase();
+  if (/(lung|bronchus|trachea|epiglottis|nasal|pharynx)/.test(lower)) return 'respiratory';
+  if (/(kidney|renal|ureter|bladder|urethra|thyroid|suprarenal|parathyroid|pineal|hypophysis)/.test(lower)) {
+    return 'urinary';
+  }
+  return 'digestive';
 }
 
 export class AnatomyScene {
@@ -48,33 +130,47 @@ export class AnatomyScene {
   private controls: OrbitControls;
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
+  private loader = new GLTFLoader();
 
-  private bodyShell: BodyShellRig;
-  private organRigs: Map<string, OrganMeshRig>;
-  private organsGroup = new THREE.Group();
+  private layerGroups: Record<GLBLayerId, THREE.Group> = {
+    organs: new THREE.Group(),
+    vascular: new THREE.Group(),
+    skeleton: new THREE.Group(),
+    nervous: new THREE.Group(),
+  };
 
-  private hoveredOrganId: string | null = null;
+  private indexedMeshes: IndexedMesh[] = [];
+  private loadedLayers = new Set<GLBLayerId>();
+  private loadingLayers = new Set<GLBLayerId>();
+
+  private hoveredMesh: IndexedMesh | null = null;
   private visualState: SceneVisualState = {
     selectedOrganId: null,
+    selectedRawMeshName: null,
     highlightedOrganIds: [],
     isolatedOrganId: null,
     hiddenOrganIds: new Set(),
-    visibleSystems: new Set(['nervous', 'circulatory', 'respiratory', 'digestive', 'urinary']),
-    shellOpacity: 0.22,
+    visibleSystems: new Set(['circulatory', 'respiratory', 'digestive', 'urinary', 'skeletal']),
+    skeletonOpacity: 0.24,
     showLabels: false,
   };
 
   private flight: CameraFlight | null = null;
   private animFrameId = 0;
   private clock = new THREE.Clock();
+  private paused = false;
   private disposed = false;
 
   private pointerDownPos = { x: 0, y: 0 };
   private isPointerDown = false;
+  private lastClickTime = 0;
+  private lastClickMeshName: string | null = null;
 
   private onHoverCallback?: (payload: HoverPayload) => void;
-  private onSelectCallback?: (organId: string | null) => void;
+  private onSelectCallback?: (payload: SelectPayload | null) => void;
+  private onDoubleClickCallback?: (payload: SelectPayload) => void;
   private onLabelsUpdateCallback?: (labels: LabelProjection[]) => void;
+  private onLoadingChangeCallback?: (state: LoadingState) => void;
 
   private resizeObserver: ResizeObserver;
 
@@ -82,24 +178,26 @@ export class AnatomyScene {
     container: HTMLElement,
     callbacks: {
       onHover?: (payload: HoverPayload) => void;
-      onSelect?: (organId: string | null) => void;
+      onSelect?: (payload: SelectPayload | null) => void;
+      onDoubleClick?: (payload: SelectPayload) => void;
       onLabelsUpdate?: (labels: LabelProjection[]) => void;
+      onLoadingChange?: (state: LoadingState) => void;
     }
   ) {
     this.container = container;
     this.onHoverCallback = callbacks.onHover;
     this.onSelectCallback = callbacks.onSelect;
+    this.onDoubleClickCallback = callbacks.onDoubleClick;
     this.onLabelsUpdateCallback = callbacks.onLabelsUpdate;
+    this.onLoadingChangeCallback = callbacks.onLoadingChange;
 
-    // 1. 场景与相机
     this.scene = new THREE.Scene();
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 40);
+    this.camera = new THREE.PerspectiveCamera(38, width / height, 0.04, 30);
     this.camera.position.set(...VIEW_PRESETS.default.position);
 
-    // 2. 渲染器（移动端自动限制 DPR 保障帧率与温控）
     const isMobile = window.innerWidth < 768;
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -109,57 +207,50 @@ export class AnatomyScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
-    // 3. 工作室级三点照明 + 半球环境光
-    const hemiLight = new THREE.HemisphereLight('#d6e6f5', '#1b2430', 1.15);
+    // 工作室医学级四向照明
+    const hemiLight = new THREE.HemisphereLight('#dcebf7', '#1a2433', 1.25);
     this.scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff8f0', 1.75);
-    keyLight.position.set(2.8, 3.4, 3.2);
+    const keyLight = new THREE.DirectionalLight('#fff8f2', 1.75);
+    keyLight.position.set(2.4, 3.0, 2.8);
     this.scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight('#9ec7e8', 0.9);
-    fillLight.position.set(-3.0, 1.8, 1.8);
+    const fillLight = new THREE.DirectionalLight('#9ec7e8', 0.95);
+    fillLight.position.set(-2.6, 1.6, 1.6);
     this.scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight('#62c4d6', 0.85);
-    rimLight.position.set(0.2, 2.4, -3.2);
+    const rimLight = new THREE.DirectionalLight('#62c4d6', 0.9);
+    rimLight.position.set(0.2, 2.2, -2.8);
     this.scene.add(rimLight);
 
-    // 4. 轨道控制器
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.065;
     this.controls.rotateSpeed = 0.85;
-    this.controls.zoomSpeed = 0.95;
+    this.controls.zoomSpeed = 1.0;
     this.controls.panSpeed = 0.75;
-    this.controls.minDistance = 0.72;
-    this.controls.maxDistance = 5.2;
-    this.controls.minPolarAngle = 0.18;
-    this.controls.maxPolarAngle = Math.PI - 0.22;
+    this.controls.minDistance = 0.28;
+    this.controls.maxDistance = 4.2;
+    this.controls.minPolarAngle = 0.14;
+    this.controls.maxPolarAngle = Math.PI - 0.16;
     this.controls.target.set(...VIEW_PRESETS.default.target);
     this.controls.update();
 
-    // 用户手动接管交互时，立即中止自动飞行动画
     this.controls.addEventListener('start', () => {
       this.flight = null;
     });
 
-    // 5. 加载人体半透明外壳与 14 个内置器官模型
-    this.bodyShell = createBodyShell();
-    this.scene.add(this.bodyShell.group);
-
-    this.organRigs = createProceduralOrgans();
-    this.organRigs.forEach((rig) => {
-      this.organsGroup.add(rig.group);
+    (Object.keys(this.layerGroups) as GLBLayerId[]).forEach((layer) => {
+      this.layerGroups[layer].name = `Layer_${layer}`;
+      this.scene.add(this.layerGroups[layer]);
     });
-    this.scene.add(this.organsGroup);
 
-    // 6. 底座极淡空间参考环（增强悬浮医学模型纵深感）
-    const baseRingGeo = new THREE.RingGeometry(0.42, 0.445, 64);
+    // 底座极淡空间参考环
+    const baseRingGeo = new THREE.RingGeometry(0.32, 0.34, 64);
     const baseRingMat = new THREE.MeshBasicMaterial({
       color: '#4ea8b8',
       transparent: true,
@@ -169,16 +260,161 @@ export class AnatomyScene {
     });
     const baseRing = new THREE.Mesh(baseRingGeo, baseRingMat);
     baseRing.rotation.x = -Math.PI / 2;
-    baseRing.position.y = 0.1;
+    baseRing.position.y = 0.01;
     this.scene.add(baseRing);
 
-    // 7. 事件监听与自适应尺寸
     this.bindEvents();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // 8. 启动渲染循环
+    // 首屏加载真实内脏、真实动静脉血管网与半透明骨骼参考
+    void this.ensureLayerLoaded('organs');
+    void this.ensureLayerLoaded('vascular');
+    void this.ensureLayerLoaded('skeleton');
+
     this.animate();
+  }
+
+  public setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = 0;
+    } else if (!this.disposed) {
+      this.clock.getDelta();
+      this.animate();
+    }
+  }
+
+  private resolveAnatomicalName(obj: THREE.Object3D): string {
+    const candidates: string[] = [];
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur.name !== 'Scene' && !cur.name.startsWith('Layer_')) {
+      if (cur.name) {
+        // Three.js GLTFLoader 会将节点名中的空格替换为下划线，还原为空格以精准匹配解剖名词
+        const cleaned = cur.name
+          .replace(/_\d+$/, '')
+          .replace(/_/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        candidates.push(cleaned, cur.name);
+      }
+      cur = cur.parent;
+    }
+
+    // 优先返回能命中核心知识库的节点名
+    for (const name of candidates) {
+      if (matchOrganByMeshName(name)) return name;
+    }
+    // 其次跳过泛化 Mesh 名称（如 Mesh / Object_1）
+    for (const name of candidates) {
+      if (!/^(mesh|object|node|primitive)/i.test(name)) return name;
+    }
+    return candidates[0] || 'Anatomical Structure';
+  }
+
+  private notifyLoading() {
+    this.onLoadingChangeCallback?.({
+      loadingLayers: Array.from(this.loadingLayers),
+      loadedLayers: Array.from(this.loadedLayers),
+    });
+  }
+
+  public async ensureLayerLoaded(layer: GLBLayerId): Promise<void> {
+    if (this.loadedLayers.has(layer) || this.loadingLayers.has(layer) || this.disposed) {
+      return;
+    }
+
+    this.loadingLayers.add(layer);
+    this.notifyLoading();
+
+    try {
+      const gltf = await this.loader.loadAsync(GLB_URLS[layer]);
+      if (this.disposed) return;
+
+      const root = gltf.scene;
+      root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+
+        // 向上解析真实 BodyParts3D / Z-Anatomy 解剖节点名
+        const rawName = this.resolveAnatomicalName(obj);
+        const isMembrane = MEMBRANE_REGEX.test(rawName);
+        const matchedOrgan = matchOrganByMeshName(rawName);
+        const organId = matchedOrgan?.id ?? null;
+        const systemId = inferSystemId(rawName, layer, organId);
+        const hex = pickAnatomicalColor(rawName, layer, organId);
+
+        const isSkeleton = layer === 'skeleton';
+        const mat = new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(hex),
+          emissive: new THREE.Color('#000000'),
+          emissiveIntensity: 0,
+          roughness: isSkeleton ? 0.55 : layer === 'vascular' ? 0.34 : 0.42,
+          metalness: 0.03,
+          clearcoat: isSkeleton ? 0.1 : 0.34,
+          clearcoatRoughness: 0.38,
+          transparent: true,
+          opacity: isSkeleton ? this.visualState.skeletonOpacity : 1.0,
+          depthWrite: !isSkeleton,
+        });
+
+        obj.material = mat;
+        obj.renderOrder = isSkeleton ? 1 : layer === 'vascular' ? 6 : 5;
+
+        const entry: IndexedMesh = {
+          mesh: obj,
+          material: mat,
+          rawName,
+          glbLayer: layer,
+          organId,
+          systemId,
+          isMembrane,
+        };
+        obj.userData.indexedMesh = entry;
+        this.indexedMeshes.push(entry);
+      });
+
+      this.layerGroups[layer].add(root);
+      this.loadedLayers.add(layer);
+      this.applyVisibility();
+    } catch (err) {
+      console.error(`Failed to load anatomy GLB layer "${layer}":`, err);
+    } finally {
+      this.loadingLayers.delete(layer);
+      this.notifyLoading();
+    }
+  }
+
+  /** 克隆指定原始 Mesh（或关联器官组）供精细特写舞台使用 */
+  public cloneStructureForCloseup(
+    rawMeshName: string | null,
+    organId: string | null
+  ): THREE.Group | null {
+    const matches = this.indexedMeshes.filter((entry) => {
+      if (entry.isMembrane) return false;
+      if (organId && entry.organId === organId) return true;
+      if (rawMeshName && entry.rawName === rawMeshName) return true;
+      return false;
+    });
+
+    if (matches.length === 0) return null;
+
+    const group = new THREE.Group();
+    for (const entry of matches) {
+      entry.mesh.updateWorldMatrix(true, false);
+      const clonedGeo = entry.mesh.geometry.clone();
+      clonedGeo.applyMatrix4(entry.mesh.matrixWorld);
+      const clonedMat = entry.material.clone();
+      clonedMat.opacity = 1;
+      clonedMat.depthWrite = true;
+      clonedMat.emissive.set('#000000');
+      clonedMat.emissiveIntensity = 0;
+      const mesh = new THREE.Mesh(clonedGeo, clonedMat);
+      mesh.name = entry.rawName;
+      group.add(mesh);
+    }
+    return group;
   }
 
   private bindEvents() {
@@ -197,7 +433,7 @@ export class AnatomyScene {
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
   }
 
-  private getIntersectedOrganId(clientX: number, clientY: number): string | null {
+  private getIntersectedMesh(clientX: number, clientY: number): IndexedMesh | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
 
@@ -206,35 +442,54 @@ export class AnatomyScene {
 
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    const pickable: THREE.Object3D[] = [];
-    this.organRigs.forEach((rig) => {
-      if (rig.group.visible) {
-        pickable.push(rig.group);
-      }
-    });
+    // 优先拾取内脏、血管与神经，其次再拾取半透明骨骼，避免外层肋骨挡住内部心脏/肺点击
+    const primaryTargets: THREE.Object3D[] = [];
+    const skeletonTargets: THREE.Object3D[] = [];
 
-    const hits = this.raycaster.intersectObjects(pickable, true);
-    for (const hit of hits) {
-      const organId = hit.object.userData?.organId as string | undefined;
-      if (organId && this.isOrganVisible(organId)) {
-        return organId;
+    for (const entry of this.indexedMeshes) {
+      if (!entry.mesh.visible) continue;
+      if (entry.glbLayer === 'skeleton') {
+        if (this.visualState.skeletonOpacity > 0.35) {
+          skeletonTargets.push(entry.mesh);
+        }
+      } else {
+        primaryTargets.push(entry.mesh);
       }
     }
+
+    const primaryHits = this.raycaster.intersectObjects(primaryTargets, false);
+    if (primaryHits.length > 0) {
+      return (primaryHits[0].object.userData.indexedMesh as IndexedMesh) ?? null;
+    }
+
+    if (skeletonTargets.length > 0) {
+      const skelHits = this.raycaster.intersectObjects(skeletonTargets, false);
+      if (skelHits.length > 0) {
+        return (skelHits[0].object.userData.indexedMesh as IndexedMesh) ?? null;
+      }
+    }
+
     return null;
   }
 
   private handlePointerMove = (e: PointerEvent) => {
     if (e.pointerType === 'touch') return;
-    const organId = this.getIntersectedOrganId(e.clientX, e.clientY);
-    this.hoveredOrganId = organId;
-    this.renderer.domElement.style.cursor = organId ? 'pointer' : 'grab';
-    this.onHoverCallback?.({ organId, x: e.clientX, y: e.clientY });
+    const hit = this.getIntersectedMesh(e.clientX, e.clientY);
+    this.hoveredMesh = hit;
+    this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+    this.onHoverCallback?.({
+      rawMeshName: hit?.rawName ?? null,
+      organId: hit?.organId ?? null,
+      glbLayer: hit?.glbLayer ?? null,
+      x: e.clientX,
+      y: e.clientY,
+    });
   };
 
   private handlePointerDown = (e: PointerEvent) => {
     this.isPointerDown = true;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
-    if (e.button === 0 && !this.hoveredOrganId) {
+    if (e.button === 0 && !this.hoveredMesh) {
       this.renderer.domElement.style.cursor = 'grabbing';
     }
   };
@@ -243,23 +498,35 @@ export class AnatomyScene {
     if (!this.isPointerDown) return;
     this.isPointerDown = false;
 
-    const dx = e.clientX - this.pointerDownPos.x;
-    const dy = e.clientY - this.pointerDownPos.y;
-    const dist = Math.hypot(dx, dy);
-
-    // 仅当位移小于 6px 才判定为有效点击，避免拖拽旋转误触发选中
+    const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
     if (dist < 6 && e.button === 0) {
-      const organId = this.getIntersectedOrganId(e.clientX, e.clientY);
-      this.onSelectCallback?.(organId);
+      const hit = this.getIntersectedMesh(e.clientX, e.clientY);
+      if (!hit) {
+        this.onSelectCallback?.(null);
+      } else {
+        const payload: SelectPayload = {
+          rawMeshName: hit.rawName,
+          organId: hit.organId,
+          glbLayer: hit.glbLayer,
+        };
+        const now = performance.now();
+        if (this.lastClickMeshName === hit.rawName && now - this.lastClickTime < 380) {
+          this.onDoubleClickCallback?.(payload);
+        } else {
+          this.onSelectCallback?.(payload);
+        }
+        this.lastClickMeshName = hit.rawName;
+        this.lastClickTime = now;
+      }
     }
 
-    this.renderer.domElement.style.cursor = this.hoveredOrganId ? 'pointer' : 'grab';
+    this.renderer.domElement.style.cursor = this.hoveredMesh ? 'pointer' : 'grab';
   };
 
   private handlePointerLeave = () => {
-    this.hoveredOrganId = null;
+    this.hoveredMesh = null;
     this.isPointerDown = false;
-    this.onHoverCallback?.({ organId: null, x: 0, y: 0 });
+    this.onHoverCallback?.({ rawMeshName: null, organId: null, glbLayer: null, x: 0, y: 0 });
   };
 
   private handleResize() {
@@ -273,36 +540,111 @@ export class AnatomyScene {
     this.renderer.setSize(width, height);
   }
 
-  private isOrganVisible(organId: string): boolean {
-    const organ = ORGAN_MAP[organId];
-    if (!organ) return false;
-    if (this.visualState.isolatedOrganId) {
-      return this.visualState.isolatedOrganId === organId;
+  private isEntryVisible(entry: IndexedMesh): boolean {
+    if (entry.isMembrane) return false;
+    if (entry.glbLayer === 'skeleton') {
+      return (
+        this.visualState.visibleSystems.has('skeletal') &&
+        this.visualState.skeletonOpacity > 0.01 &&
+        !this.visualState.isolatedOrganId
+      );
     }
-    if (this.visualState.hiddenOrganIds.has(organId)) return false;
-    return this.visualState.visibleSystems.has(organ.systemId);
+    if (this.visualState.isolatedOrganId) {
+      return entry.organId === this.visualState.isolatedOrganId;
+    }
+    if (entry.organId && this.visualState.hiddenOrganIds.has(entry.organId)) {
+      return false;
+    }
+    return this.visualState.visibleSystems.has(entry.systemId);
+  }
+
+  private applyVisibility() {
+    for (const entry of this.indexedMeshes) {
+      entry.mesh.visible = this.isEntryVisible(entry);
+    }
   }
 
   public setVisualState(next: SceneVisualState) {
     this.visualState = next;
-    this.bodyShell.setOpacity(next.isolatedOrganId ? Math.min(next.shellOpacity, 0.08) : next.shellOpacity);
 
-    this.organRigs.forEach((rig, organId) => {
-      rig.group.visible = this.isOrganVisible(organId);
-    });
+    // 当用户打开神经系统或骨骼系统时自动按需懒加载对应真实 GLB
+    if (next.visibleSystems.has('nervous')) {
+      void this.ensureLayerLoaded('nervous');
+    }
+    if (next.visibleSystems.has('skeletal')) {
+      void this.ensureLayerLoaded('skeleton');
+    }
+    if (next.visibleSystems.has('circulatory')) {
+      void this.ensureLayerLoaded('vascular');
+    }
+
+    this.applyVisibility();
   }
 
   public flyToPreset(presetId: ViewPresetId) {
     this.flyTo(VIEW_PRESETS[presetId], 850);
   }
 
+  /** 根据真实 Mesh 的包围盒动态计算最佳特写相机位置并平滑飞入 */
   public flyToOrgan(organId: string) {
     const organ = ORGAN_MAP[organId];
-    if (!organ) return;
-    this.flyTo(organ.cameraPreset, 920);
+    if (organ) {
+      void this.ensureLayerLoaded(organ.glbLayer);
+    }
+
+    const box = new THREE.Box3();
+    let found = false;
+    for (const entry of this.indexedMeshes) {
+      if (entry.organId === organId && entry.mesh.visible) {
+        box.expandByObject(entry.mesh);
+        found = true;
+      }
+    }
+
+    if (found && !box.isEmpty()) {
+      this.flyToBoundingBox(box, organId === 'kidneys' || organId === 'cerebellum' || organId === 'spinal-cord');
+      return;
+    }
+
+    if (organ) {
+      this.flyTo(organ.cameraPreset, 900);
+    }
   }
 
-  public flyTo(preset: CameraPreset, duration = 900) {
+  public flyToRawMesh(rawMeshName: string) {
+    const box = new THREE.Box3();
+    let found = false;
+    for (const entry of this.indexedMeshes) {
+      if (entry.rawName === rawMeshName && entry.mesh.visible) {
+        box.expandByObject(entry.mesh);
+        found = true;
+      }
+    }
+    if (found && !box.isEmpty()) {
+      this.flyToBoundingBox(box, false);
+    }
+  }
+
+  private flyToBoundingBox(box: THREE.Box3, preferBackView: boolean) {
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+
+    const maxDim = Math.max(size.x, size.y, size.z, 0.12);
+    const distance = THREE.MathUtils.clamp(maxDim * 2.55, 0.42, 1.55);
+    const zSign = preferBackView ? -1 : 1;
+
+    this.flyTo(
+      {
+        position: [center.x + distance * 0.24, center.y + distance * 0.1, center.z + zSign * distance],
+        target: [center.x, center.y, center.z],
+      },
+      900
+    );
+  }
+
+  public flyTo(preset: CameraPreset, duration = 880) {
     this.flight = {
       startPos: this.camera.position.clone(),
       endPos: new THREE.Vector3(...preset.position),
@@ -313,61 +655,10 @@ export class AnatomyScene {
     };
   }
 
-  /**
-   * 预留外部高精度 GLB 医疗模型加载接口（按 PRD 方案 C 混合演进架构）
-   * 若 GLB 内部 Mesh 命名符合 Organ_Heart / Organ_Liver 等规则，可自动映射至现有交互引擎
-   */
-  public async loadExternalGLB(url: string): Promise<void> {
-    const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(url);
-
-    this.scene.remove(this.organsGroup);
-    this.organsGroup = new THREE.Group();
-    this.organRigs.clear();
-
-    const meshNameToOrganId = new Map(ORGANS.map((o) => [o.meshName, o.id]));
-
-    gltf.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        const organId = meshNameToOrganId.get(obj.name);
-        if (organId) {
-          obj.userData.organId = organId;
-          const mat =
-            obj.material instanceof THREE.MeshPhysicalMaterial
-              ? obj.material
-              : new THREE.MeshPhysicalMaterial({ color: '#c87d7d', transparent: true });
-          mat.transparent = true;
-          obj.material = mat;
-
-          const existing = this.organRigs.get(organId);
-          if (existing) {
-            existing.materials.push(mat);
-          } else {
-            const wrapper = new THREE.Group();
-            wrapper.add(obj);
-            this.organRigs.set(organId, {
-              organId,
-              meshName: obj.name,
-              group: wrapper,
-              materials: [mat],
-              baseColor: mat.color.clone(),
-              baseEmissive: new THREE.Color('#000000'),
-            });
-          }
-        }
-      }
-    });
-
-    this.organsGroup.add(gltf.scene);
-    this.scene.add(this.organsGroup);
-    this.setVisualState(this.visualState);
-  }
-
   private updateCameraFlight() {
     if (!this.flight) return;
     const elapsed = performance.now() - this.flight.startTime;
     const rawT = Math.min(elapsed / this.flight.duration, 1);
-    // Cubic ease-out 缓动
     const t = 1 - Math.pow(1 - rawT, 3);
 
     this.camera.position.lerpVectors(this.flight.startPos, this.flight.endPos, t);
@@ -378,67 +669,62 @@ export class AnatomyScene {
     }
   }
 
-  private updateOrganVisuals(elapsedTime: number) {
-    const { selectedOrganId, highlightedOrganIds, isolatedOrganId } = this.visualState;
+  private updateVisuals(elapsedTime: number) {
+    const {
+      selectedOrganId,
+      selectedRawMeshName,
+      highlightedOrganIds,
+      isolatedOrganId,
+      skeletonOpacity,
+    } = this.visualState;
     const highlightSet = new Set(highlightedOrganIds);
-    const hasFocus = Boolean(selectedOrganId || highlightSet.size > 0);
+    const hasFocus = Boolean(selectedOrganId || selectedRawMeshName || highlightSet.size > 0);
+    const aiPulse = 0.24 + 0.14 * Math.sin(elapsedTime * 3.8);
 
-    // 生理微动效：心脏节律搏动（~72 bpm）与肺部呼吸起伏
-    const heartRig = this.organRigs.get('heart');
-    if (heartRig && heartRig.group.visible) {
-      const beatCycle = (elapsedTime * 1.2) % 1;
-      const pulse =
-        Math.exp(-Math.pow((beatCycle - 0.12) * 14, 2)) * 0.035 +
-        Math.exp(-Math.pow((beatCycle - 0.28) * 16, 2)) * 0.018;
-      const s = 1 + pulse;
-      heartRig.group.scale.set(s, s, s);
-    }
+    for (const entry of this.indexedMeshes) {
+      if (!entry.mesh.visible) continue;
 
-    const breathScale = 1 + Math.sin(elapsedTime * 1.45) * 0.014;
-    (['left-lung', 'right-lung'] as const).forEach((id) => {
-      const lungRig = this.organRigs.get(id);
-      if (lungRig && lungRig.group.visible) {
-        lungRig.group.scale.set(breathScale, 1 + (breathScale - 1) * 0.45, breathScale);
-      }
-    });
+      const isSelected =
+        (selectedOrganId !== null && entry.organId === selectedOrganId) ||
+        (selectedRawMeshName !== null && entry.rawName === selectedRawMeshName);
+      const isHovered = this.hoveredMesh === entry;
+      const isHighlighted = entry.organId !== null && highlightSet.has(entry.organId);
 
-    const aiPulse = 0.22 + 0.14 * Math.sin(elapsedTime * 3.8);
+      let targetOpacity = entry.glbLayer === 'skeleton' ? skeletonOpacity : 1.0;
 
-    this.organRigs.forEach((rig, organId) => {
-      if (!rig.group.visible) return;
-
-      const isSelected = selectedOrganId === organId;
-      const isHovered = this.hoveredOrganId === organId;
-      const isHighlighted = highlightSet.has(organId);
-
-      let targetOpacity = 1.0;
       if (isolatedOrganId) {
-        targetOpacity = isolatedOrganId === organId ? 1.0 : 0.0;
+        targetOpacity = entry.organId === isolatedOrganId ? 1.0 : 0.0;
       } else if (hasFocus && !isSelected && !isHighlighted) {
-        // 防遮挡智能透视：非焦点器官适度半透明，确保深层器官一览无余
-        targetOpacity = isHovered ? 0.62 : 0.24;
+        if (entry.glbLayer === 'skeleton') {
+          targetOpacity = Math.min(skeletonOpacity, 0.1);
+        } else {
+          targetOpacity = isHovered ? 0.65 : 0.22;
+        }
       }
 
       let targetEmissiveIntensity = 0;
       let emissiveHex = '#000000';
       if (isSelected) {
-        targetEmissiveIntensity = 0.34;
+        targetEmissiveIntensity = 0.38;
         emissiveHex = '#2dd4bf';
       } else if (isHighlighted) {
         targetEmissiveIntensity = aiPulse;
         emissiveHex = '#38bdf8';
       } else if (isHovered) {
-        targetEmissiveIntensity = 0.24;
-        emissiveHex = '#e2f1f8';
+        targetEmissiveIntensity = 0.28;
+        emissiveHex = '#e2f4ff';
       }
 
-      for (const mat of rig.materials) {
-        mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, 0.14);
-        mat.depthWrite = mat.opacity > 0.72;
-        mat.emissive.set(emissiveHex);
-        mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, targetEmissiveIntensity, 0.18);
-      }
-    });
+      const mat = entry.material;
+      mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, 0.16);
+      mat.depthWrite = mat.opacity > 0.72;
+      mat.emissive.set(emissiveHex);
+      mat.emissiveIntensity = THREE.MathUtils.lerp(
+        mat.emissiveIntensity,
+        targetEmissiveIntensity,
+        0.2
+      );
+    }
   }
 
   private update3DLabels() {
@@ -450,20 +736,21 @@ export class AnatomyScene {
     const vec = new THREE.Vector3();
 
     for (const organ of ORGANS) {
-      const visible = this.isOrganVisible(organ.id);
-      if (!visible) continue;
+      if (!this.visualState.visibleSystems.has(organ.systemId)) continue;
+      if (this.visualState.hiddenOrganIds.has(organ.id)) continue;
+      if (this.visualState.isolatedOrganId && this.visualState.isolatedOrganId !== organ.id) {
+        continue;
+      }
 
       vec.set(...organ.anchor);
       vec.project(this.camera);
 
-      // 过滤在相机背后的点
-      const inFront = vec.z < 1;
       projected.push({
         organId: organ.id,
         name: organ.name,
         x: (vec.x * 0.5 + 0.5) * width,
         y: (-vec.y * 0.5 + 0.5) * height,
-        visible: inFront,
+        visible: vec.z < 1,
         active:
           this.visualState.selectedOrganId === organ.id ||
           this.visualState.highlightedOrganIds.includes(organ.id),
@@ -474,13 +761,13 @@ export class AnatomyScene {
   }
 
   private animate = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.paused) return;
     this.animFrameId = requestAnimationFrame(this.animate);
 
     const elapsed = this.clock.getElapsedTime();
     this.updateCameraFlight();
     this.controls.update();
-    this.updateOrganVisuals(elapsed);
+    this.updateVisuals(elapsed);
     this.renderer.render(this.scene, this.camera);
     this.update3DLabels();
   };
