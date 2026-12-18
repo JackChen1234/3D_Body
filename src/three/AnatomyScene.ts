@@ -1,15 +1,24 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ORGANS, ORGAN_MAP, VIEW_PRESETS } from '../data/organs';
 import type {
   BodySystemId,
   CameraPreset,
+  ClippingState,
   GenderMode,
   GLBLayerId,
   ViewPresetId,
 } from '../types/anatomy';
 import { matchOrganByMeshName } from '../utils/anatomyTranslator';
+import { buildBodySurfaceShell, type BodyShellBundle } from './bodyShell';
+
+export const CLIPPING_RANGES = {
+  axial: { min: 0.02, max: 1.74 }, // Y: 脚底 -> 头顶
+  sagittal: { min: -0.32, max: 0.32 }, // X: 解剖右侧 -> 左侧
+  coronal: { min: -0.22, max: 0.22 }, // Z: 背侧 -> 腹侧
+} as const;
 
 export interface SceneVisualState {
   gender: GenderMode;
@@ -21,6 +30,8 @@ export interface SceneVisualState {
   hiddenOrganIds: Set<string>;
   visibleSystems: Set<BodySystemId>;
   skeletonOpacity: number;
+  skinOpacity: number;
+  clipping: ClippingState;
   showLabels: boolean;
 }
 
@@ -254,6 +265,15 @@ export class AnatomyScene {
   private loadingLayers = new Set<GLBLayerId>();
   private explodeProgress = 0;
 
+  private bodyShells: Record<GenderMode, BodyShellBundle>;
+  private activeClippingPlanes: THREE.Plane[] = [];
+  private clipPlanes = {
+    axial: new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.15),
+    sagittal: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0),
+    coronal: new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.02),
+  };
+  private clipHelpers: Record<'axial' | 'sagittal' | 'coronal', THREE.Group>;
+
   private hoveredMesh: IndexedMesh | null = null;
   private visualState: SceneVisualState = {
     gender: 'male',
@@ -269,9 +289,16 @@ export class AnatomyScene {
       'digestive',
       'urinary',
       'reproductive',
+      'nervous',
       'skeletal',
     ]),
     skeletonOpacity: 0.24,
+    skinOpacity: 0.14,
+    clipping: {
+      axial: { enabled: false, value: 0.66, inverted: false },
+      sagittal: { enabled: false, value: 0.5, inverted: false },
+      coronal: { enabled: false, value: 0.55, inverted: false },
+    },
     showLabels: false,
   };
 
@@ -311,6 +338,7 @@ export class AnatomyScene {
     this.onLabelsUpdateCallback = callbacks.onLabelsUpdate;
     this.onLoadingChangeCallback = callbacks.onLoadingChange;
 
+    this.loader.setMeshoptDecoder(MeshoptDecoder);
     this.scene = new THREE.Scene();
 
     const width = container.clientWidth || window.innerWidth;
@@ -329,6 +357,7 @@ export class AnatomyScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.localClippingEnabled = true;
     container.appendChild(this.renderer.domElement);
 
     const hemiLight = new THREE.HemisphereLight('#dcebf7', '#1a2433', 1.25);
@@ -368,6 +397,31 @@ export class AnatomyScene {
       this.scene.add(this.layerGroups[layer]);
     });
 
+    // 挂载半透明体表轮廓（男/女双版本）
+    this.bodyShells = {
+      male: buildBodySurfaceShell('male'),
+      female: buildBodySurfaceShell('female'),
+    };
+    this.bodyShells.male.group.visible = true;
+    this.bodyShells.female.group.visible = false;
+    this.scene.add(this.bodyShells.male.group);
+    this.scene.add(this.bodyShells.female.group);
+
+    // 挂载实时 CT 三向剖切面空间参考框
+    this.clipHelpers = {
+      axial: this.createClipHelper(0.62, 0.44, '#2dd4bf'),
+      sagittal: this.createClipHelper(0.46, 1.76, '#38bdf8'),
+      coronal: this.createClipHelper(0.62, 1.76, '#f59e0b'),
+    };
+    this.clipHelpers.axial.rotation.x = -Math.PI / 2;
+    this.clipHelpers.sagittal.rotation.y = Math.PI / 2;
+    this.clipHelpers.sagittal.position.y = 0.88;
+    this.clipHelpers.coronal.position.y = 0.88;
+    Object.values(this.clipHelpers).forEach((helper) => {
+      helper.visible = false;
+      this.scene.add(helper);
+    });
+
     // 挂载女性专属盆腔生殖器官（切换到女性模型时自动显示）
     this.mountFemalePelvicOrgans();
 
@@ -395,6 +449,35 @@ export class AnatomyScene {
     void this.ensureLayerLoaded('nervous');
 
     this.animate();
+  }
+
+  private createClipHelper(width: number, height: number, hexColor: string): THREE.Group {
+    const group = new THREE.Group();
+    const planeGeo = new THREE.PlaneGeometry(width, height);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: hexColor,
+      transparent: true,
+      opacity: 0.06,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const fillMesh = new THREE.Mesh(planeGeo, fillMat);
+    fillMesh.raycast = () => {};
+    fillMesh.renderOrder = 20;
+    group.add(fillMesh);
+
+    const edges = new THREE.EdgesGeometry(planeGeo);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: hexColor,
+      transparent: true,
+      opacity: 0.65,
+    });
+    const border = new THREE.LineSegments(edges, lineMat);
+    border.raycast = () => {};
+    border.renderOrder = 21;
+    group.add(border);
+
+    return group;
   }
 
   private mountFemalePelvicOrgans() {
@@ -523,6 +606,8 @@ export class AnatomyScene {
           transparent: true,
           opacity: isSkeleton ? this.visualState.skeletonOpacity : 1.0,
           depthWrite: !isSkeleton,
+          clippingPlanes: this.activeClippingPlanes,
+          side: this.activeClippingPlanes.length > 0 ? THREE.DoubleSide : THREE.FrontSide,
         });
 
         obj.material = mat;
@@ -576,6 +661,8 @@ export class AnatomyScene {
       const clonedMat = entry.material.clone();
       clonedMat.opacity = 1;
       clonedMat.depthWrite = true;
+      clonedMat.clippingPlanes = [];
+      clonedMat.side = THREE.FrontSide;
       clonedMat.emissive.set('#000000');
       clonedMat.emissiveIntensity = 0;
       const mesh = new THREE.Mesh(clonedGeo, clonedMat);
@@ -599,6 +686,13 @@ export class AnatomyScene {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
+  }
+
+  private isPointClipped(point: THREE.Vector3): boolean {
+    for (const plane of this.activeClippingPlanes) {
+      if (plane.distanceToPoint(point) < 0) return true;
+    }
+    return false;
   }
 
   private getIntersectedMesh(clientX: number, clientY: number): IndexedMesh | null {
@@ -625,14 +719,16 @@ export class AnatomyScene {
     }
 
     const primaryHits = this.raycaster.intersectObjects(primaryTargets, false);
-    if (primaryHits.length > 0) {
-      return (primaryHits[0].object.userData.indexedMesh as IndexedMesh) ?? null;
+    for (const hit of primaryHits) {
+      if (this.activeClippingPlanes.length > 0 && this.isPointClipped(hit.point)) continue;
+      return (hit.object.userData.indexedMesh as IndexedMesh) ?? null;
     }
 
     if (skeletonTargets.length > 0) {
       const skelHits = this.raycaster.intersectObjects(skeletonTargets, false);
-      if (skelHits.length > 0) {
-        return (skelHits[0].object.userData.indexedMesh as IndexedMesh) ?? null;
+      for (const hit of skelHits) {
+        if (this.activeClippingPlanes.length > 0 && this.isPointClipped(hit.point)) continue;
+        return (hit.object.userData.indexedMesh as IndexedMesh) ?? null;
       }
     }
 
@@ -731,6 +827,94 @@ export class AnatomyScene {
     for (const entry of this.indexedMeshes) {
       entry.mesh.visible = this.isEntryVisible(entry);
     }
+    this.applyBodyShell();
+    this.applyClipping();
+  }
+
+  private applyBodyShell() {
+    const { gender, skinOpacity, isolatedOrganId } = this.visualState;
+    const show = skinOpacity > 0.005 && !isolatedOrganId;
+
+    (['male', 'female'] as const).forEach((g) => {
+      const bundle = this.bodyShells[g];
+      bundle.group.visible = show && gender === g;
+      for (const mat of bundle.materials) {
+        mat.opacity = skinOpacity;
+      }
+    });
+  }
+
+  private applyClipping() {
+    const { clipping } = this.visualState;
+    const active: THREE.Plane[] = [];
+
+    // 1. 横断面 (Axial / Y)
+    const axialY = THREE.MathUtils.lerp(
+      CLIPPING_RANGES.axial.min,
+      CLIPPING_RANGES.axial.max,
+      clipping.axial.value
+    );
+    if (clipping.axial.enabled) {
+      const sign = clipping.axial.inverted ? 1 : -1;
+      this.clipPlanes.axial.normal.set(0, sign, 0);
+      this.clipPlanes.axial.constant = -sign * axialY;
+      active.push(this.clipPlanes.axial);
+      this.clipHelpers.axial.visible = true;
+      this.clipHelpers.axial.position.y = axialY;
+    } else {
+      this.clipHelpers.axial.visible = false;
+    }
+
+    // 2. 矢状面 (Sagittal / X)
+    const sagittalX = THREE.MathUtils.lerp(
+      CLIPPING_RANGES.sagittal.min,
+      CLIPPING_RANGES.sagittal.max,
+      clipping.sagittal.value
+    );
+    if (clipping.sagittal.enabled) {
+      const sign = clipping.sagittal.inverted ? 1 : -1;
+      this.clipPlanes.sagittal.normal.set(sign, 0, 0);
+      this.clipPlanes.sagittal.constant = -sign * sagittalX;
+      active.push(this.clipPlanes.sagittal);
+      this.clipHelpers.sagittal.visible = true;
+      this.clipHelpers.sagittal.position.x = sagittalX;
+    } else {
+      this.clipHelpers.sagittal.visible = false;
+    }
+
+    // 3. 冠状面 (Coronal / Z)
+    const coronalZ = THREE.MathUtils.lerp(
+      CLIPPING_RANGES.coronal.min,
+      CLIPPING_RANGES.coronal.max,
+      clipping.coronal.value
+    );
+    if (clipping.coronal.enabled) {
+      const sign = clipping.coronal.inverted ? 1 : -1;
+      this.clipPlanes.coronal.normal.set(0, 0, sign);
+      this.clipPlanes.coronal.constant = -sign * coronalZ;
+      active.push(this.clipPlanes.coronal);
+      this.clipHelpers.coronal.visible = true;
+      this.clipHelpers.coronal.position.z = coronalZ;
+    } else {
+      this.clipHelpers.coronal.visible = false;
+    }
+
+    this.activeClippingPlanes = active;
+    const meshSide = active.length > 0 ? THREE.DoubleSide : THREE.FrontSide;
+
+    for (const entry of this.indexedMeshes) {
+      entry.material.clippingPlanes = active;
+      if (entry.material.side !== meshSide) {
+        entry.material.side = meshSide;
+        entry.material.needsUpdate = true;
+      }
+    }
+
+    (['male', 'female'] as const).forEach((g) => {
+      for (const mat of this.bodyShells[g].materials) {
+        mat.clippingPlanes = active;
+      }
+    });
   }
 
   public setVisualState(next: SceneVisualState) {

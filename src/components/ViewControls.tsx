@@ -1,13 +1,16 @@
-import { Expand, GraduationCap, RotateCcw, Tag } from 'lucide-react';
+import { Expand, GraduationCap, RotateCcw, Scissors, Tag } from 'lucide-react';
 import type { ViewPresetId } from '../types/anatomy';
 
 interface ViewControlsProps {
   showLabels: boolean;
   exploded: boolean;
   quizActive: boolean;
+  clippingOpen: boolean;
+  clippingActiveCount: number;
   onSelectPreset: (preset: ViewPresetId) => void;
   onToggleLabels: () => void;
   onToggleExplode: () => void;
+  onToggleClipping: () => void;
   onToggleQuiz: () => void;
 }
 
@@ -22,9 +25,12 @@ export function ViewControls({
   showLabels,
   exploded,
   quizActive,
+  clippingOpen,
+  clippingActiveCount,
   onSelectPreset,
   onToggleLabels,
   onToggleExplode,
+  onToggleClipping,
   onToggleQuiz,
 }: ViewControlsProps) {
   return (
@@ -54,6 +60,17 @@ export function ViewControls({
       >
         <RotateCcw size={14} />
         <span>复位</span>
+      </button>
+
+      <button
+        id="toggle-clipping-btn"
+        type="button"
+        className={`view-btn icon-with-text ${clippingOpen || clippingActiveCount > 0 ? 'is-active' : ''}`}
+        onClick={onToggleClipping}
+        title="开启实时 CT 三向剖切面（横断/矢状/冠状）"
+      >
+        <Scissors size={14} />
+        <span>剖切{clippingActiveCount > 0 ? `(${clippingActiveCount})` : ''}</span>
       </button>
 
       <button

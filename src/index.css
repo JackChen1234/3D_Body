@@ -2299,3 +2299,238 @@ code {
   justify-content: center;
   gap: 6px;
 }
+
+/* ================= V2.1 左侧栏折叠 / 体表轮廓滑块 / 实时 CT 剖切面 ================= */
+
+.sidebar-panel {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.desktop-only-flex {
+  display: inline-flex;
+}
+
+@media (min-width: 769px) {
+  .sidebar-panel.is-collapsed {
+    transform: translateX(calc(-100% - 24px));
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .desktop-only-flex {
+    display: none !important;
+  }
+}
+
+.sidebar-expand-fab {
+  position: fixed;
+  top: 76px;
+  left: 16px;
+  z-index: 22;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: blur(16px);
+  transition: background-color 0.18s, border-color 0.18s, transform 0.15s;
+}
+
+.sidebar-expand-fab:hover {
+  background: var(--surface-elevated);
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.shell-slider-row + .shell-slider-row {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.shell-slider-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn.tiny {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.icon-btn.tiny:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* 实时 CT 三向剖切面悬浮面板 */
+.clipping-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  z-index: 24;
+  width: min(440px, calc(100vw - 24px));
+  padding: 12px 14px 13px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-panel);
+  backdrop-filter: blur(18px);
+}
+
+.clipping-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.clipping-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.clipping-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.clipping-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clipping-axes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.clipping-axis-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-hairline);
+  transition: border-color 0.16s, background-color 0.16s;
+}
+
+.clipping-axis-row.is-enabled {
+  background: rgba(45, 212, 191, 0.06);
+  border-color: rgba(45, 212, 191, 0.3);
+}
+
+.clipping-axis-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.clipping-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.clipping-toggle-label input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+.clipping-axis-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.clipping-axis-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.clipping-axis-en {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.clipping-axis-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.clipping-depth-readout {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.clipping-invert-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  transition: all 0.15s;
+}
+
+.clipping-invert-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.clipping-invert-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.clipping-invert-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (max-width: 768px) {
+  .clipping-panel {
+    bottom: 64px;
+    padding: 10px 12px;
+  }
+
+  .has-detail-open .clipping-panel {
+    bottom: calc(44vh + 60px);
+  }
+}

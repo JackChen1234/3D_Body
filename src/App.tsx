@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Cpu, HelpCircle, Menu, Sparkles } from 'lucide-react';
 import { AnatomyViewport, type AnatomyViewportHandle } from './components/AnatomyViewport';
 import { AISettingsModal } from './components/AISettingsModal';
+import { ClippingPanel } from './components/ClippingPanel';
 import { DetailPanel } from './components/DetailPanel';
 import { HelpModal } from './components/HelpModal';
 import { QuizPanel } from './components/QuizPanel';
@@ -17,6 +18,8 @@ import type { SceneVisualState, SelectPayload } from './three/AnatomyScene';
 import type {
   AIConfig,
   BodySystemId,
+  ClippingAxisId,
+  ClippingState,
   GenderMode,
   SelectedStructure,
   SymptomAnalysisResult,
@@ -34,6 +37,12 @@ const DEFAULT_VISIBLE_SYSTEMS = new Set<BodySystemId>([
   'skeletal',
 ]);
 
+const DEFAULT_CLIPPING: ClippingState = {
+  axial: { enabled: false, value: 0.66, inverted: false },
+  sagittal: { enabled: false, value: 0.5, inverted: false },
+  coronal: { enabled: false, value: 0.55, inverted: false },
+};
+
 export default function App() {
   const viewportRef = useRef<AnatomyViewportHandle | null>(null);
 
@@ -47,6 +56,13 @@ export default function App() {
     () => new Set(DEFAULT_VISIBLE_SYSTEMS)
   );
   const [skeletonOpacity, setSkeletonOpacity] = useState(0.22);
+  const [skinOpacity, setSkinOpacity] = useState(0.14);
+  const [clipping, setClipping] = useState<ClippingState>(() => ({
+    axial: { ...DEFAULT_CLIPPING.axial },
+    sagittal: { ...DEFAULT_CLIPPING.sagittal },
+    coronal: { ...DEFAULT_CLIPPING.coronal },
+  }));
+  const [clippingOpen, setClippingOpen] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
 
   // 高精器官/血管壁特写实验室状态
@@ -62,6 +78,7 @@ export default function App() {
   const [quizFinished, setQuizFinished] = useState(false);
 
   // 双端侧边栏与弹窗状态
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [aiSettingsOpen, setAISettingsOpen] = useState(false);
@@ -388,6 +405,41 @@ export default function App() {
     setHighlightedOrganIds([]);
     setExploded(false);
     setSkeletonOpacity(0.22);
+    setSkinOpacity(0.14);
+    setClipping({
+      axial: { ...DEFAULT_CLIPPING.axial },
+      sagittal: { ...DEFAULT_CLIPPING.sagittal },
+      coronal: { ...DEFAULT_CLIPPING.coronal },
+    });
+  }, []);
+
+  const handleToggleClippingAxis = useCallback((axis: ClippingAxisId) => {
+    setClipping((prev) => ({
+      ...prev,
+      [axis]: { ...prev[axis], enabled: !prev[axis].enabled },
+    }));
+  }, []);
+
+  const handleChangeClippingValue = useCallback((axis: ClippingAxisId, value: number) => {
+    setClipping((prev) => ({
+      ...prev,
+      [axis]: { ...prev[axis], enabled: true, value },
+    }));
+  }, []);
+
+  const handleToggleClippingInvert = useCallback((axis: ClippingAxisId) => {
+    setClipping((prev) => ({
+      ...prev,
+      [axis]: { ...prev[axis], inverted: !prev[axis].inverted },
+    }));
+  }, []);
+
+  const handleResetClipping = useCallback(() => {
+    setClipping({
+      axial: { ...DEFAULT_CLIPPING.axial },
+      sagittal: { ...DEFAULT_CLIPPING.sagittal },
+      coronal: { ...DEFAULT_CLIPPING.coronal },
+    });
   }, []);
 
   const handleSelectPreset = useCallback((preset: ViewPresetId) => {
@@ -403,6 +455,13 @@ export default function App() {
   const selectedRawMeshName =
     selectedStructure && !selectedStructure.organ ? selectedStructure.rawMeshName : null;
 
+  const clippingActiveCount = useMemo(
+    () =>
+      (['axial', 'sagittal', 'coronal'] as ClippingAxisId[]).filter((k) => clipping[k].enabled)
+        .length,
+    [clipping]
+  );
+
   const visualState: SceneVisualState = useMemo(
     () => ({
       gender,
@@ -414,6 +473,8 @@ export default function App() {
       hiddenOrganIds,
       visibleSystems,
       skeletonOpacity,
+      skinOpacity,
+      clipping,
       showLabels,
     }),
     [
@@ -426,6 +487,8 @@ export default function App() {
       hiddenOrganIds,
       visibleSystems,
       skeletonOpacity,
+      skinOpacity,
+      clipping,
       showLabels,
     ]
   );
@@ -460,7 +523,7 @@ export default function App() {
           <div className="brand-title-wrap">
             <h1 className="brand-title">3D 人体器官图谱</h1>
             <span className="brand-sub">
-              {gender === 'male' ? '男性解剖模型' : '女性解剖模型'} · V2.0
+              {gender === 'male' ? '男性解剖模型' : '女性解剖模型'} · V2.1
             </span>
           </div>
         </div>
@@ -501,10 +564,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* 左侧（移动端抽屉）男/女模型切换与 7 大生理系统图层管理 */}
+      {/* 左侧（移动端抽屉 / 桌面端可折叠）男/女模型切换与 7 大生理系统图层管理 */}
       <SystemSidebar
         open={mobileSidebarOpen}
+        collapsed={sidebarCollapsed}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         gender={gender}
         onChangeGender={handleChangeGender}
         selectedOrganId={selectedOrganId}
@@ -513,10 +578,12 @@ export default function App() {
         hiddenOrganIds={hiddenOrganIds}
         visibleSystems={visibleSystems}
         skeletonOpacity={skeletonOpacity}
+        skinOpacity={skinOpacity}
         onSelectOrgan={(id) => handleSelectOrganById(id, true)}
         onToggleSystem={handleToggleSystem}
         onToggleOrganHidden={handleToggleOrganHidden}
         onChangeSkeletonOpacity={setSkeletonOpacity}
+        onChangeSkinOpacity={setSkinOpacity}
         onRestoreAll={handleRestoreAll}
       />
 
@@ -567,21 +634,35 @@ export default function App() {
       )}
 
       {/* 首次进入轻量操作提示条 */}
-      {showQuickHint && !hasDetailOpen && (
+      {showQuickHint && !hasDetailOpen && !clippingOpen && (
         <div className="quick-hint-toast" onClick={() => setShowQuickHint(false)}>
           <Sparkles size={14} className="accent-icon" />
-          <span>左侧支持男/女模型切换 · 底部可开启“爆炸视图”与“随堂测验” · 点击器官查看血管壁与剖面</span>
+          <span>支持半透明体表轮廓 · 底部“剖切”可开启实时 CT 三向切片 · 左侧栏支持折叠扩大视野</span>
         </div>
       )}
+
+      {/* 实时 CT 三向剖切面悬浮控制面板 */}
+      <ClippingPanel
+        open={clippingOpen}
+        clipping={clipping}
+        onToggleAxis={handleToggleClippingAxis}
+        onChangeValue={handleChangeClippingValue}
+        onToggleInvert={handleToggleClippingInvert}
+        onReset={handleResetClipping}
+        onClose={() => setClippingOpen(false)}
+      />
 
       {/* 底部居中视角与模式控制条 */}
       <ViewControls
         showLabels={showLabels}
         exploded={exploded}
         quizActive={quizActive}
+        clippingOpen={clippingOpen}
+        clippingActiveCount={clippingActiveCount}
         onSelectPreset={handleSelectPreset}
         onToggleLabels={() => setShowLabels((v) => !v)}
         onToggleExplode={() => setExploded((v) => !v)}
+        onToggleClipping={() => setClippingOpen((v) => !v)}
         onToggleQuiz={handleToggleQuiz}
       />
 

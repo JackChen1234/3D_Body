@@ -5,6 +5,8 @@ import {
   Eye,
   EyeOff,
   Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   User,
   X,
@@ -14,7 +16,9 @@ import type { BodySystemId, GenderMode } from '../types/anatomy';
 
 interface SystemSidebarProps {
   open: boolean;
+  collapsed: boolean;
   onCloseMobile: () => void;
+  onToggleCollapse: () => void;
   gender: GenderMode;
   onChangeGender: (gender: GenderMode) => void;
   selectedOrganId: string | null;
@@ -23,16 +27,20 @@ interface SystemSidebarProps {
   hiddenOrganIds: Set<string>;
   visibleSystems: Set<BodySystemId>;
   skeletonOpacity: number;
+  skinOpacity: number;
   onSelectOrgan: (organId: string) => void;
   onToggleSystem: (systemId: BodySystemId) => void;
   onToggleOrganHidden: (organId: string) => void;
   onChangeSkeletonOpacity: (opacity: number) => void;
+  onChangeSkinOpacity: (opacity: number) => void;
   onRestoreAll: () => void;
 }
 
 export function SystemSidebar({
   open,
+  collapsed,
   onCloseMobile,
+  onToggleCollapse,
   gender,
   onChangeGender,
   selectedOrganId,
@@ -41,10 +49,12 @@ export function SystemSidebar({
   hiddenOrganIds,
   visibleSystems,
   skeletonOpacity,
+  skinOpacity,
   onSelectOrgan,
   onToggleSystem,
   onToggleOrganHidden,
   onChangeSkeletonOpacity,
+  onChangeSkinOpacity,
   onRestoreAll,
 }: SystemSidebarProps) {
   const [expanded, setExpanded] = useState<Record<BodySystemId, boolean>>({
@@ -60,7 +70,7 @@ export function SystemSidebar({
   const hasCustomVisibility =
     hiddenOrganIds.size > 0 ||
     isolatedOrganId !== null ||
-    visibleSystems.size < 6;
+    visibleSystems.size < 7;
 
   const toggleExpand = (id: BodySystemId) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -69,9 +79,25 @@ export function SystemSidebar({
   return (
     <>
       {open && <div className="mobile-backdrop" onClick={onCloseMobile} />}
+
+      {/* 桌面端折叠后的左上角悬浮展开按钮 */}
+      {collapsed && (
+        <button
+          id="expand-sidebar-btn"
+          type="button"
+          className="sidebar-expand-fab desktop-only-flex"
+          onClick={onToggleCollapse}
+          title="展开左侧解剖图层目录"
+          aria-label="展开左侧解剖图层目录"
+        >
+          <PanelLeftOpen size={16} />
+          <span>解剖图层</span>
+        </button>
+      )}
+
       <aside
         id="system-sidebar"
-        className={`sidebar-panel ${open ? 'is-open' : ''}`}
+        className={`sidebar-panel ${open ? 'is-open' : ''} ${collapsed ? 'is-collapsed' : ''}`}
         aria-label="生理系统与真实解剖图层"
       >
         <div className="sidebar-header">
@@ -88,9 +114,19 @@ export function SystemSidebar({
                 title="恢复默认显示状态"
               >
                 <RotateCcw size={13} />
-                <span>恢复全部</span>
+                <span>恢复</span>
               </button>
             )}
+            <button
+              id="collapse-sidebar-btn"
+              type="button"
+              className="icon-btn subtle desktop-only-flex"
+              onClick={onToggleCollapse}
+              title="折叠左侧目录，扩大 3D 视野"
+              aria-label="折叠左侧目录"
+            >
+              <PanelLeftClose size={15} />
+            </button>
             <button
               type="button"
               className="icon-btn mobile-only"
@@ -130,23 +166,55 @@ export function SystemSidebar({
           </div>
         </div>
 
-        {/* 骨骼轮廓透视滑块 */}
+        {/* 骨骼轮廓 & 半透明体表轮廓透视滑块 */}
         <div className="shell-slider-box">
-          <div className="shell-slider-header">
-            <span>骨骼参照透视</span>
-            <span className="shell-slider-value">{Math.round(skeletonOpacity * 100)}%</span>
+          <div className="shell-slider-row">
+            <div className="shell-slider-header">
+              <span>体表轮廓透视</span>
+              <div className="shell-slider-right">
+                <span className="shell-slider-value">{Math.round(skinOpacity * 100)}%</span>
+                <button
+                  id="toggle-skin-btn"
+                  type="button"
+                  className="icon-btn tiny"
+                  onClick={() => onChangeSkinOpacity(skinOpacity > 0.01 ? 0 : 0.14)}
+                  title={skinOpacity > 0.01 ? '隐藏体表轮廓' : '显示体表轮廓'}
+                  aria-label={skinOpacity > 0.01 ? '隐藏体表轮廓' : '显示体表轮廓'}
+                >
+                  {skinOpacity > 0.01 ? <Eye size={12} /> : <EyeOff size={12} />}
+                </button>
+              </div>
+            </div>
+            <input
+              id="skin-opacity-slider"
+              type="range"
+              min={0}
+              max={0.45}
+              step={0.01}
+              value={skinOpacity}
+              onChange={(e) => onChangeSkinOpacity(parseFloat(e.target.value))}
+              className="range-slider"
+              aria-label="调节半透明体表轮廓透明度"
+            />
           </div>
-          <input
-            id="shell-opacity-slider"
-            type="range"
-            min={0}
-            max={0.85}
-            step={0.01}
-            value={skeletonOpacity}
-            onChange={(e) => onChangeSkeletonOpacity(parseFloat(e.target.value))}
-            className="range-slider"
-            aria-label="调节真实骨骼参照层透明度"
-          />
+
+          <div className="shell-slider-row">
+            <div className="shell-slider-header">
+              <span>骨骼参照透视</span>
+              <span className="shell-slider-value">{Math.round(skeletonOpacity * 100)}%</span>
+            </div>
+            <input
+              id="shell-opacity-slider"
+              type="range"
+              min={0}
+              max={0.85}
+              step={0.01}
+              value={skeletonOpacity}
+              onChange={(e) => onChangeSkeletonOpacity(parseFloat(e.target.value))}
+              className="range-slider"
+              aria-label="调节真实骨骼参照层透明度"
+            />
+          </div>
         </div>
 
         {/* 7 大生理系统树（自动按当前性别过滤男女专属生殖器官） */}

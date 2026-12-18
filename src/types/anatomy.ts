@@ -99,6 +99,22 @@ export interface SelectedStructure {
 
 export type ViewPresetId = 'default' | 'front' | 'back' | 'left' | 'right';
 
+export type ClippingAxisId = 'axial' | 'sagittal' | 'coronal';
+
+export interface ClippingAxisState {
+  enabled: boolean;
+  /** 归一化位置 [0, 1] */
+  value: number;
+  /** 是否翻转剖切保留侧 */
+  inverted: boolean;
+}
+
+export interface ClippingState {
+  axial: ClippingAxisState;
+  sagittal: ClippingAxisState;
+  coronal: ClippingAxisState;
+}
+
 export interface RelatedOrganRecommendation {
   organId: string;
   relevance: 'high' | 'medium';
