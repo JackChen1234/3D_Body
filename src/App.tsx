@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Cpu, HelpCircle, Menu, Sparkles } from 'lucide-react';
+import { Cpu, HelpCircle, Menu, Moon, Sparkles, Sun } from 'lucide-react';
 import { AnatomyViewport, type AnatomyViewportHandle } from './components/AnatomyViewport';
 import { AISettingsModal } from './components/AISettingsModal';
 import { ClippingPanel } from './components/ClippingPanel';
@@ -123,6 +123,22 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [aiSettingsOpen, setAISettingsOpen] = useState(false);
   const [showQuickHint, setShowQuickHint] = useState(true);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('3d_body_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('3d_body_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   // AI 症状分析状态
   const [aiConfig, setAIConfig] = useState<AIConfig>(() => loadAIConfig());
@@ -739,6 +755,17 @@ export default function App() {
             <span className="desktop-only-text">
               {aiConfig.mode === 'openai-compatible' ? aiConfig.model : 'AI 模型'}
             </span>
+          </button>
+
+          <button
+            id="toggle-theme-btn"
+            type="button"
+            className="icon-btn"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? '切换到浅色主题（适合明亮教室/投影）' : '切换到深色主题'}
+            aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+          >
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
 
           <button
