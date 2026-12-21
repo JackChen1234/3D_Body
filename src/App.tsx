@@ -22,6 +22,7 @@ import type {
   ClippingState,
   ControlMode,
   GenderMode,
+  SearchableMeshItem,
   SelectedStructure,
   SymptomAnalysisResult,
   ViewPresetId,
@@ -45,13 +46,46 @@ const DEFAULT_CLIPPING: ClippingState = {
   coronal: { enabled: false, value: 0.55, inverted: false },
 };
 
+const VALID_REGIONS = new Set<ViewPresetId>([
+  'default',
+  'head',
+  'chest',
+  'abdomen',
+  'pelvis',
+  'legs',
+]);
+
+function readInitialUrlParams() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const genderParam = params.get('gender');
+    const regionParam = params.get('region') as ViewPresetId | null;
+    const explodedParam = params.get('exploded');
+    return {
+      gender: (genderParam === 'female' ? 'female' : 'male') as GenderMode,
+      region: (regionParam && VALID_REGIONS.has(regionParam) ? regionParam : 'default') as ViewPresetId,
+      exploded: explodedParam === '1' || explodedParam === 'true',
+      organ: params.get('organ'),
+    };
+  } catch {
+    return {
+      gender: 'male' as GenderMode,
+      region: 'default' as ViewPresetId,
+      exploded: false,
+      organ: null,
+    };
+  }
+}
+
 export default function App() {
   const viewportRef = useRef<AnatomyViewportHandle | null>(null);
+  const initialUrl = useMemo(() => readInitialUrlParams(), []);
 
-  const [gender, setGender] = useState<GenderMode>('male');
+  const [gender, setGender] = useState<GenderMode>(initialUrl.gender);
   const [controlMode, setControlMode] = useState<ControlMode>('rotate');
-  const [activeRegion, setActiveRegion] = useState<ViewPresetId>('default');
-  const [exploded, setExploded] = useState(false);
+  const [activeRegion, setActiveRegion] = useState<ViewPresetId>(initialUrl.region);
+  const [exploded, setExploded] = useState(initialUrl.exploded);
+  const [catalogItems, setCatalogItems] = useState<SearchableMeshItem[]>([]);
   const [selectedStructure, setSelectedStructure] = useState<SelectedStructure | null>(null);
   const [highlightedOrganIds, setHighlightedOrganIds] = useState<string[]>([]);
   const [isolatedOrganId, setIsolatedOrganId] = useState<string | null>(null);
@@ -215,14 +249,77 @@ export default function App() {
     [ensureOrganVisible]
   );
 
-  // 支持 URL 参数直达指定器官（如 /?organ=uterus 或 /?organ=aorta）
+  // 同步男/女、部位视角与爆炸状态到 URL，方便分享直达链接
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const organParam = params.get('organ');
-    if (organParam && ORGAN_MAP[organParam]) {
-      handleSelectOrganById(organParam, true);
+    try {
+      const url = new URL(window.location.href);
+      if (gender === 'female') url.searchParams.set('gender', 'female');
+      else url.searchParams.delete('gender');
+
+      if (activeRegion && activeRegion !== 'default') url.searchParams.set('region', activeRegion);
+      else url.searchParams.delete('region');
+
+      if (exploded) url.searchParams.set('exploded', '1');
+      else url.searchParams.delete('exploded');
+
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore
     }
-  }, [handleSelectOrganById]);
+  }, [gender, activeRegion, exploded]);
+
+  // 支持 URL 参数直达指定器官或区域（如 /?organ=uterus 或 /?gender=female&region=pelvis）
+  useEffect(() => {
+    if (initialUrl.organ && ORGAN_MAP[initialUrl.organ]) {
+      handleSelectOrganById(initialUrl.organ, true);
+    } else if (initialUrl.region !== 'default') {
+      window.setTimeout(() => {
+        viewportRef.current?.flyToPreset(initialUrl.region);
+      }, 150);
+    }
+  }, [initialUrl.organ, initialUrl.region, handleSelectOrganById]);
+
+  const handleSelectMeshItem = useCallback(
+    (item: SearchableMeshItem) => {
+      if (item.organId && ORGAN_MAP[item.organId]) {
+        handleSelectOrganById(item.organId, true);
+        return;
+      }
+
+      setQuizActive(false);
+      setShowQuickHint(false);
+      if (item.genderOnly) {
+        setGender(item.genderOnly);
+      }
+      setIsolatedOrganId(null);
+      setVisibleSystems((prev) => {
+        if (prev.has(item.systemId)) return prev;
+        const next = new Set(prev);
+        next.add(item.systemId);
+        return next;
+      });
+      if (item.glbLayer === 'skeleton' && skeletonOpacity < 0.36) {
+        setSkeletonOpacity(0.55);
+      }
+
+      const structure = buildSelectedStructure(item.rawMeshName, item.glbLayer);
+      setSelectedStructure(structure);
+      setDetailTab('organ');
+
+      window.setTimeout(() => {
+        viewportRef.current?.flyToRawMesh(item.rawMeshName);
+      }, 80);
+
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('organ');
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // ignore
+      }
+    },
+    [handleSelectOrganById, skeletonOpacity]
+  );
 
   const handleAnswerQuiz = useCallback(
     (organId: string) => {
@@ -581,6 +678,7 @@ export default function App() {
         paused={specimenOpen}
         onSelectStructure={handleCanvasSelect}
         onDoubleClickStructure={handleCanvasDoubleClick}
+        onCatalogUpdate={setCatalogItems}
       />
 
       {/* 顶部悬浮导航与融合搜索栏 */}
@@ -604,7 +702,9 @@ export default function App() {
         </div>
 
         <SearchBar
+          catalogItems={catalogItems}
           onSelectOrgan={(id) => handleSelectOrganById(id, true)}
+          onSelectMesh={handleSelectMeshItem}
           onAnalyzeSymptom={handleAnalyzeSymptom}
           isAnalyzing={isAnalyzing}
           aiModeLabel={aiConfig.mode === 'openai-compatible' ? aiConfig.model : '内置演示引擎'}

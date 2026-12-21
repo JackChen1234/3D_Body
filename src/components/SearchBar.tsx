@@ -6,17 +6,36 @@ import {
   ORGANS,
   ORGAN_MAP,
 } from '../data/organs';
-import type { OrganData } from '../types/anatomy';
+import type { OrganData, SearchableMeshItem } from '../types/anatomy';
+import { getPinyinInitials } from '../utils/pinyinHelper';
+
+const ORGAN_PINYIN_MAP: Record<string, string> = Object.fromEntries(
+  ORGANS.map((o) => [o.id, getPinyinInitials(o.name)])
+);
+
+const SYSTEM_LABELS: Record<string, string> = {
+  circulatory: '循环系统',
+  respiratory: '呼吸系统',
+  digestive: '消化系统',
+  urinary: '泌尿系统',
+  reproductive: '生殖系统',
+  nervous: '神经系统',
+  skeletal: '骨骼系统',
+};
 
 interface SearchBarProps {
+  catalogItems: SearchableMeshItem[];
   onSelectOrgan: (organId: string) => void;
+  onSelectMesh: (item: SearchableMeshItem) => void;
   onAnalyzeSymptom: (query: string) => void;
   isAnalyzing: boolean;
   aiModeLabel: string;
 }
 
 export function SearchBar({
+  catalogItems,
   onSelectOrgan,
+  onSelectMesh,
   onAnalyzeSymptom,
   isAnalyzing,
   aiModeLabel,
@@ -35,6 +54,7 @@ export function SearchBar({
     return ORGANS.filter((organ) => {
       return (
         organ.name.toLowerCase().includes(lower) ||
+        (ORGAN_PINYIN_MAP[organ.id] ?? '').includes(lower) ||
         organ.englishName.toLowerCase().includes(lower) ||
         organ.latinName.toLowerCase().includes(lower) ||
         organ.systemName.toLowerCase().includes(lower) ||
@@ -44,15 +64,30 @@ export function SearchBar({
     }).slice(0, 6);
   }, [trimmed]);
 
-  // 当输入像一句症状/问题（长度>=4 或包含问句/痛感词，或无直接器官命中）时，优先突出 AI 分析入口
+  const matchedMeshes = useMemo<SearchableMeshItem[]>(() => {
+    if (!trimmed || catalogItems.length === 0) return [];
+    const lower = trimmed.toLowerCase();
+    const matchedOrganIds = new Set(matchedOrgans.map((o) => o.id));
+    return catalogItems
+      .filter((item) => {
+        if (item.organId && matchedOrganIds.has(item.organId)) return false;
+        return (
+          item.zhName.toLowerCase().includes(lower) ||
+          item.rawMeshName.toLowerCase().includes(lower) ||
+          item.pinyin.includes(lower)
+        );
+      })
+      .slice(0, 8);
+  }, [trimmed, catalogItems, matchedOrgans]);
+
+  // 当输入像一句症状/问题（长度>=4 或包含问句/痛感词，或无直接结构命中）时，优先突出 AI 分析入口
   const looksLikeQuestion = useMemo(() => {
     if (!trimmed) return false;
     return (
-      trimmed.length >= 4 ||
       /[痛疼胀酸闷晕咳吐问怎哪为什么吗？?]/.test(trimmed) ||
-      matchedOrgans.length === 0
+      (matchedOrgans.length === 0 && matchedMeshes.length === 0)
     );
-  }, [trimmed, matchedOrgans.length]);
+  }, [trimmed, matchedOrgans.length, matchedMeshes.length]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -100,6 +135,11 @@ export function SearchBar({
     setOpen(false);
   };
 
+  const triggerMesh = (item: SearchableMeshItem) => {
+    onSelectMesh(item);
+    setOpen(false);
+  };
+
   const triggerAI = (text: string) => {
     const q = text.trim();
     if (!q) return;
@@ -108,23 +148,27 @@ export function SearchBar({
     onAnalyzeSymptom(q);
   };
 
+  const totalResults = matchedOrgans.length + matchedMeshes.length;
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       if (!trimmed) return;
       if (looksLikeQuestion) {
         triggerAI(trimmed);
-      } else if (matchedOrgans[activeIndex]) {
+      } else if (activeIndex < matchedOrgans.length && matchedOrgans[activeIndex]) {
         triggerOrgan(matchedOrgans[activeIndex].id);
+      } else if (matchedMeshes[activeIndex - matchedOrgans.length]) {
+        triggerMesh(matchedMeshes[activeIndex - matchedOrgans.length]);
       } else {
         triggerAI(trimmed);
       }
-    } else if (e.key === 'ArrowDown' && matchedOrgans.length > 0) {
+    } else if (e.key === 'ArrowDown' && totalResults > 0) {
       e.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % matchedOrgans.length);
-    } else if (e.key === 'ArrowUp' && matchedOrgans.length > 0) {
+      setActiveIndex((prev) => (prev + 1) % totalResults);
+    } else if (e.key === 'ArrowUp' && totalResults > 0) {
       e.preventDefault();
-      setActiveIndex((prev) => (prev - 1 + matchedOrgans.length) % matchedOrgans.length);
+      setActiveIndex((prev) => (prev - 1 + totalResults) % totalResults);
     }
   };
 
@@ -243,7 +287,7 @@ export function SearchBar({
               {/* 匹配器官列表 */}
               {matchedOrgans.length > 0 && (
                 <div className="search-organ-results">
-                  <div className="search-section-title">直接定位器官</div>
+                  <div className="search-section-title">核心器官直达</div>
                   {matchedOrgans.map((organ, index) => (
                     <button
                       key={organ.id}
@@ -264,6 +308,49 @@ export function SearchBar({
                       <span className="result-system-tag">{organ.systemName}</span>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {/* 全量 1655+ 真实 3D 解剖结构匹配列表 */}
+              {matchedMeshes.length > 0 && (
+                <div className="search-organ-results">
+                  <div className="search-section-title">
+                    细分骨骼 / 血管 / 神经结构（{matchedMeshes.length}）
+                  </div>
+                  {matchedMeshes.map((item, idx) => {
+                    const globalIdx = matchedOrgans.length + idx;
+                    const dotColor =
+                      item.glbLayer === 'vascular'
+                        ? /(vein|vena cava|sinus)/i.test(item.rawMeshName)
+                          ? '#3b73b5'
+                          : '#dc5b5b'
+                        : item.glbLayer === 'nervous'
+                        ? '#e0be6e'
+                        : item.glbLayer === 'skeleton'
+                        ? '#9fb7cc'
+                        : '#2dd4bf';
+                    return (
+                      <button
+                        key={`${item.glbLayer}::${item.rawMeshName}`}
+                        type="button"
+                        className={`search-result-item ${
+                          !looksLikeQuestion && globalIdx === activeIndex ? 'is-active' : ''
+                        }`}
+                        onClick={() => triggerMesh(item)}
+                      >
+                        <span className="result-dot" style={{ backgroundColor: dotColor }} />
+                        <div className="result-main">
+                          <div className="result-name">
+                            {item.zhName}
+                            <span className="result-en">{item.rawMeshName}</span>
+                          </div>
+                        </div>
+                        <span className="result-system-tag">
+                          {SYSTEM_LABELS[item.systemId] ?? '解剖结构'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </>

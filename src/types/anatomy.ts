@@ -97,6 +97,17 @@ export interface SelectedStructure {
   tissueLayers: TissueLayerInfo[];
 }
 
+/** 用于全量 1655+ 真实 3D 解剖结构搜索的轻量索引条目 */
+export interface SearchableMeshItem {
+  rawMeshName: string;
+  zhName: string;
+  pinyin: string;
+  glbLayer: GLBLayerId;
+  systemId: BodySystemId;
+  organId: string | null;
+  genderOnly?: GenderMode;
+}
+
 export type ViewPresetId =
   | 'default'
   | 'front'

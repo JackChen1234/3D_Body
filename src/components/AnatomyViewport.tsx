@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import * as THREE from 'three';
 import { Loader2 } from 'lucide-react';
 import { ORGAN_MAP } from '../data/organs';
-import type { GLBLayerId, ViewPresetId } from '../types/anatomy';
+import type { GLBLayerId, SearchableMeshItem, ViewPresetId } from '../types/anatomy';
 import {
   AnatomyScene,
   type HoverPayload,
@@ -26,6 +26,7 @@ interface AnatomyViewportProps {
   paused?: boolean;
   onSelectStructure: (payload: SelectPayload | null) => void;
   onDoubleClickStructure: (payload: SelectPayload) => void;
+  onCatalogUpdate?: (items: SearchableMeshItem[]) => void;
 }
 
 const LAYER_LABELS: Record<GLBLayerId, string> = {
@@ -36,7 +37,10 @@ const LAYER_LABELS: Record<GLBLayerId, string> = {
 };
 
 export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewportProps>(
-  function AnatomyViewport({ visualState, paused = false, onSelectStructure, onDoubleClickStructure }, ref) {
+  function AnatomyViewport(
+    { visualState, paused = false, onSelectStructure, onDoubleClickStructure, onCatalogUpdate },
+    ref
+  ) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const sceneRef = useRef<AnatomyScene | null>(null);
 
@@ -44,6 +48,8 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
     onSelectRef.current = onSelectStructure;
     const onDblClickRef = useRef(onDoubleClickStructure);
     onDblClickRef.current = onDoubleClickStructure;
+    const onCatalogRef = useRef(onCatalogUpdate);
+    onCatalogRef.current = onCatalogUpdate;
 
     const [hoverState, setHoverState] = useState<HoverPayload>({
       rawMeshName: null,
@@ -103,6 +109,9 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
         },
         onLoadingChange(state) {
           setLoadingState(state);
+        },
+        onCatalogUpdate(items) {
+          onCatalogRef.current?.(items);
         },
       });
 

@@ -10,9 +10,11 @@ import type {
   ControlMode,
   GenderMode,
   GLBLayerId,
+  SearchableMeshItem,
   ViewPresetId,
 } from '../types/anatomy';
-import { matchOrganByMeshName } from '../utils/anatomyTranslator';
+import { matchOrganByMeshName, translateAnatomicalName } from '../utils/anatomyTranslator';
+import { getPinyinInitials } from '../utils/pinyinHelper';
 import { disposeObject3D } from '../utils/threeDispose';
 import { buildBodySurfaceShell, type BodyShellBundle } from './bodyShell';
 
@@ -343,6 +345,7 @@ export class AnatomyScene {
   private onDoubleClickCallback?: (payload: SelectPayload) => void;
   private onLabelsUpdateCallback?: (labels: LabelProjection[]) => void;
   private onLoadingChangeCallback?: (state: LoadingState) => void;
+  private onCatalogUpdateCallback?: (items: SearchableMeshItem[]) => void;
 
   private resizeObserver: ResizeObserver;
 
@@ -354,6 +357,7 @@ export class AnatomyScene {
       onDoubleClick?: (payload: SelectPayload) => void;
       onLabelsUpdate?: (labels: LabelProjection[]) => void;
       onLoadingChange?: (state: LoadingState) => void;
+      onCatalogUpdate?: (items: SearchableMeshItem[]) => void;
     }
   ) {
     this.container = container;
@@ -362,6 +366,7 @@ export class AnatomyScene {
     this.onDoubleClickCallback = callbacks.onDoubleClick;
     this.onLabelsUpdateCallback = callbacks.onLabelsUpdate;
     this.onLoadingChangeCallback = callbacks.onLoadingChange;
+    this.onCatalogUpdateCallback = callbacks.onCatalogUpdate;
 
     this.loader.setMeshoptDecoder(MeshoptDecoder);
     this.scene = new THREE.Scene();
@@ -702,6 +707,7 @@ export class AnatomyScene {
       this.loadedLayers.add(layer);
       this.layerProgress[layer] = 1;
       this.applyVisibility();
+      this.onCatalogUpdateCallback?.(this.getSearchableStructures());
     } catch (err) {
       this.failedLayers.add(layer);
       console.error(`Failed to load anatomy GLB layer "${layer}":`, err);
@@ -709,6 +715,30 @@ export class AnatomyScene {
       this.loadingLayers.delete(layer);
       this.notifyLoading();
     }
+  }
+
+  public getSearchableStructures(): SearchableMeshItem[] {
+    const seen = new Set<string>();
+    const items: SearchableMeshItem[] = [];
+    for (const entry of this.indexedMeshes) {
+      if (entry.isMembrane) continue;
+      // 仅收集未命中预置核心器官库的细分结构，或补充到统一全量搜索
+      const key = `${entry.glbLayer}::${entry.rawName}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const zhName = translateAnatomicalName(entry.rawName);
+      items.push({
+        rawMeshName: entry.rawName,
+        zhName,
+        pinyin: getPinyinInitials(zhName),
+        glbLayer: entry.glbLayer,
+        systemId: entry.systemId,
+        organId: entry.organId,
+        genderOnly: entry.genderOnly,
+      });
+    }
+    return items;
   }
 
   public cloneStructureForCloseup(
