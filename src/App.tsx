@@ -12,7 +12,7 @@ import { SpecimenModal } from './components/SpecimenModal';
 import { SystemSidebar } from './components/SystemSidebar';
 import { ViewControls } from './components/ViewControls';
 import { ORGANS, ORGAN_MAP } from './data/organs';
-import { getQuizForGender } from './data/quiz';
+import { getQuizForGender, loadQuizStats, saveQuizStats, type QuizStats } from './data/quiz';
 import { createAIProvider, loadAIConfig, saveAIConfig } from './services/aiProvider';
 import type { SceneVisualState, SelectPayload } from './three/AnatomyScene';
 import type {
@@ -115,6 +115,7 @@ export default function App() {
   const [quizAnsweredOrganId, setQuizAnsweredOrganId] = useState<string | null>(null);
   const [quizShowHint, setQuizShowHint] = useState(false);
   const [quizFinished, setQuizFinished] = useState(false);
+  const [quizStats, setQuizStats] = useState<QuizStats>(() => loadQuizStats());
 
   // 双端侧边栏与弹窗状态
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -368,12 +369,23 @@ export default function App() {
     setQuizShowHint(false);
     if (quizIndex + 1 >= quizQuestions.length) {
       setQuizFinished(true);
+      const accuracy =
+        quizQuestions.length > 0 ? Math.round((quizScore / quizQuestions.length) * 100) : 0;
+      setQuizStats((prev) => {
+        const next: QuizStats = {
+          totalRuns: prev.totalRuns + 1,
+          bestAccuracy: Math.max(prev.bestAccuracy, accuracy),
+          wrongOrganIds: prev.wrongOrganIds,
+        };
+        saveQuizStats(next);
+        return next;
+      });
       viewportRef.current?.flyToPreset('default');
     } else {
       setQuizIndex((i) => i + 1);
       viewportRef.current?.flyToPreset('default');
     }
-  }, [quizIndex, quizQuestions.length]);
+  }, [quizIndex, quizQuestions.length, quizScore]);
 
   const handleRestartQuiz = useCallback(() => {
     setQuizIndex(0);
@@ -774,6 +786,8 @@ export default function App() {
           answeredOrganId={quizAnsweredOrganId}
           showHint={quizShowHint}
           finished={quizFinished}
+          bestAccuracy={quizStats.bestAccuracy}
+          totalRuns={quizStats.totalRuns}
           onToggleHint={() => setQuizShowHint((v) => !v)}
           onAnswer={handleAnswerQuiz}
           onNext={handleNextQuiz}

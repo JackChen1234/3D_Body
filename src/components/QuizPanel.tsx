@@ -18,6 +18,8 @@ interface QuizPanelProps {
   answeredOrganId: string | null;
   showHint: boolean;
   finished: boolean;
+  bestAccuracy?: number;
+  totalRuns?: number;
   onToggleHint: () => void;
   onAnswer: (organId: string) => void;
   onNext: () => void;
@@ -32,6 +34,8 @@ export function QuizPanel({
   answeredOrganId,
   showHint,
   finished,
+  bestAccuracy = 0,
+  totalRuns = 0,
   onToggleHint,
   onAnswer,
   onNext,
@@ -88,6 +92,11 @@ export function QuizPanel({
                 ? '掌握不错！可以开启爆炸视图继续熟悉深层器官。'
                 : '刚刚起步！结合 3D 模型多点选几次很快就能记住。'}
             </p>
+            {totalRuns > 0 && (
+              <p className="quiz-grade-text" style={{ fontSize: 12, opacity: 0.78 }}>
+                累计完成 {totalRuns} 轮测验 · 历史最高正确率 {Math.max(bestAccuracy, accuracy)}%
+              </p>
+            )}
             <div className="quiz-summary-actions">
               <button
                 id="restart-quiz-btn"
