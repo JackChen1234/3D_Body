@@ -102,6 +102,7 @@ export default function App() {
   }));
   const [clippingOpen, setClippingOpen] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
+  const [animatePhysiology, setAnimatePhysiology] = useState(true);
 
   // 高精器官/血管壁特写实验室状态
   const [specimenOpen, setSpecimenOpen] = useState(false);
@@ -647,6 +648,7 @@ export default function App() {
       skinOpacity,
       clipping,
       showLabels,
+      animatePhysiology,
     }),
     [
       gender,
@@ -662,6 +664,7 @@ export default function App() {
       skinOpacity,
       clipping,
       showLabels,
+      animatePhysiology,
     ]
   );
 
@@ -833,6 +836,7 @@ export default function App() {
         activeRegion={activeRegion}
         showLabels={showLabels}
         exploded={exploded}
+        animatePhysiology={animatePhysiology}
         quizActive={quizActive}
         clippingOpen={clippingOpen}
         clippingActiveCount={clippingActiveCount}
@@ -840,6 +844,7 @@ export default function App() {
         onToggleControlMode={() => setControlMode((m) => (m === 'rotate' ? 'pan' : 'rotate'))}
         onToggleLabels={() => setShowLabels((v) => !v)}
         onToggleExplode={() => setExploded((v) => !v)}
+        onTogglePhysiology={() => setAnimatePhysiology((v) => !v)}
         onToggleClipping={() => setClippingOpen((v) => !v)}
         onToggleQuiz={handleToggleQuiz}
       />

@@ -1,4 +1,4 @@
-import { Expand, GraduationCap, Move, RotateCcw, Scissors, Tag } from 'lucide-react';
+import { Activity, Expand, GraduationCap, Move, RotateCcw, Scissors, Tag } from 'lucide-react';
 import type { ControlMode, ViewPresetId } from '../types/anatomy';
 
 interface ViewControlsProps {
@@ -6,6 +6,7 @@ interface ViewControlsProps {
   activeRegion: ViewPresetId;
   showLabels: boolean;
   exploded: boolean;
+  animatePhysiology: boolean;
   quizActive: boolean;
   clippingOpen: boolean;
   clippingActiveCount: number;
@@ -13,6 +14,7 @@ interface ViewControlsProps {
   onToggleControlMode: () => void;
   onToggleLabels: () => void;
   onToggleExplode: () => void;
+  onTogglePhysiology: () => void;
   onToggleClipping: () => void;
   onToggleQuiz: () => void;
 }
@@ -38,6 +40,7 @@ export function ViewControls({
   activeRegion,
   showLabels,
   exploded,
+  animatePhysiology,
   quizActive,
   clippingOpen,
   clippingActiveCount,
@@ -45,6 +48,7 @@ export function ViewControls({
   onToggleControlMode,
   onToggleLabels,
   onToggleExplode,
+  onTogglePhysiology,
   onToggleClipping,
   onToggleQuiz,
 }: ViewControlsProps) {
@@ -135,6 +139,17 @@ export function ViewControls({
         >
           <Expand size={14} />
           <span>爆炸</span>
+        </button>
+
+        <button
+          id="toggle-physiology-btn"
+          type="button"
+          className={`view-btn icon-with-text ${animatePhysiology ? 'is-active' : ''}`}
+          onClick={onTogglePhysiology}
+          title={animatePhysiology ? '暂停心脏搏动与肺部呼吸律动' : '开启心脏搏动与肺部呼吸律动'}
+        >
+          <Activity size={14} />
+          <span>律动</span>
         </button>
 
         <button

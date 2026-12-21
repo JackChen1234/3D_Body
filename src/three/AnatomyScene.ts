@@ -38,6 +38,7 @@ export interface SceneVisualState {
   skinOpacity: number;
   clipping: ClippingState;
   showLabels: boolean;
+  animatePhysiology: boolean;
 }
 
 export interface HoverPayload {
@@ -278,12 +279,14 @@ export class AnatomyScene {
     nervous: 0,
   };
   private highlightSet = new Set<string>();
+  private organExplodeOffsets = new Map<string, THREE.Vector3>();
   private explodeProgress = 0;
 
   private readonly emissiveNone = new THREE.Color('#000000');
   private readonly emissiveSelected = new THREE.Color('#2dd4bf');
   private readonly emissiveAI = new THREE.Color('#38bdf8');
   private readonly emissiveHover = new THREE.Color('#e2f4ff');
+  private readonly emissiveHeartbeat = new THREE.Color('#e11d48');
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpVecC = new THREE.Vector3();
@@ -327,6 +330,7 @@ export class AnatomyScene {
       coronal: { enabled: false, value: 0.55, inverted: false },
     },
     showLabels: false,
+    animatePhysiology: true,
   };
 
   private flight: CameraFlight | null = null;
@@ -706,6 +710,7 @@ export class AnatomyScene {
 
       this.loadedLayers.add(layer);
       this.layerProgress[layer] = 1;
+      this.rebuildOrganExplodeOffsets();
       this.applyVisibility();
       this.onCatalogUpdateCallback?.(this.getSearchableStructures());
     } catch (err) {
@@ -715,6 +720,26 @@ export class AnatomyScene {
       this.loadingLayers.delete(layer);
       this.notifyLoading();
     }
+  }
+
+  private rebuildOrganExplodeOffsets() {
+    const sums = new Map<string, { vec: THREE.Vector3; count: number }>();
+    for (const entry of this.indexedMeshes) {
+      if (!entry.organId || entry.glbLayer === 'skeleton') continue;
+      let acc = sums.get(entry.organId);
+      if (!acc) {
+        acc = { vec: new THREE.Vector3(), count: 0 };
+        sums.set(entry.organId, acc);
+      }
+      acc.vec.add(entry.explodeOffset);
+      acc.count += 1;
+    }
+    this.organExplodeOffsets.clear();
+    sums.forEach((acc, id) => {
+      if (acc.count > 0) {
+        this.organExplodeOffsets.set(id, acc.vec.divideScalar(acc.count));
+      }
+    });
   }
 
   public getSearchableStructures(): SearchableMeshItem[] {
@@ -1205,10 +1230,19 @@ export class AnatomyScene {
       selectedRawMeshName,
       isolatedOrganId,
       skeletonOpacity,
+      animatePhysiology,
     } = this.visualState;
     const highlightSet = this.highlightSet;
     const hasFocus = Boolean(selectedOrganId || selectedRawMeshName || highlightSet.size > 0);
     const aiPulse = 0.24 + 0.14 * Math.sin(elapsedTime * 3.8);
+
+    // 心脏搏动双峰波形（模拟第一/第二心音）与肺部呼吸起伏波形
+    const beatCycle = (elapsedTime * 1.18) % 1;
+    const heartBeat = animatePhysiology
+      ? Math.exp(-Math.pow((beatCycle - 0.12) * 14, 2)) * 1.0 +
+        Math.exp(-Math.pow((beatCycle - 0.28) * 16, 2)) * 0.45
+      : 0;
+    const lungBreath = animatePhysiology ? Math.sin(elapsedTime * 1.45) : 0;
 
     // 爆炸视图平滑展开/收拢插值
     const targetExplode = exploded ? 1 : 0;
@@ -1221,10 +1255,25 @@ export class AnatomyScene {
     }
 
     for (const entry of this.indexedMeshes) {
-      if (explodeNeedsUpdate && entry.glbLayer !== 'skeleton') {
-        entry.mesh.position
-          .copy(entry.basePosition)
-          .addScaledVector(entry.explodeOffset, this.explodeProgress);
+      const isHeart = entry.organId === 'heart';
+      const isLung = entry.organId === 'left-lung' || entry.organId === 'right-lung';
+
+      if (entry.glbLayer !== 'skeleton') {
+        if (explodeNeedsUpdate || (animatePhysiology && (isHeart || isLung))) {
+          entry.mesh.position
+            .copy(entry.basePosition)
+            .addScaledVector(entry.explodeOffset, this.explodeProgress);
+
+          if (animatePhysiology && isHeart) {
+            entry.mesh.position.z += heartBeat * 0.0045;
+            entry.mesh.position.y -= heartBeat * 0.0018;
+          } else if (animatePhysiology && isLung) {
+            const side = entry.organId === 'left-lung' ? 1 : -1;
+            entry.mesh.position.x += side * lungBreath * 0.0042;
+            entry.mesh.position.z += lungBreath * 0.0038;
+            entry.mesh.position.y += lungBreath * 0.002;
+          }
+        }
       }
 
       if (!entry.mesh.visible) continue;
@@ -1258,6 +1307,9 @@ export class AnatomyScene {
       } else if (isHovered) {
         targetEmissiveIntensity = 0.28;
         targetEmissiveColor = this.emissiveHover;
+      } else if (animatePhysiology && isHeart && !hasFocus) {
+        targetEmissiveIntensity = heartBeat * 0.14;
+        targetEmissiveColor = this.emissiveHeartbeat;
       }
 
       const mat = entry.material;
@@ -1303,6 +1355,12 @@ export class AnatomyScene {
       }
 
       vec.set(...organ.anchor);
+      if (this.explodeProgress > 0.001) {
+        const offset = this.organExplodeOffsets.get(organ.id);
+        if (offset) {
+          vec.addScaledVector(offset, this.explodeProgress);
+        }
+      }
       vec.project(this.camera);
 
       projected.push({
