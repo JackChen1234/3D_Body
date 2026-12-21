@@ -320,9 +320,27 @@ const SYMPTOM_RULES: SymptomRule[] = [
 export class BuiltinSymptomProvider implements AIAnalysisProvider {
   readonly name = '内置科普分析引擎（演示模式）';
 
-  async analyze(query: string, organs: OrganData[]): Promise<SymptomAnalysisResult> {
-    // 模拟轻量思考延迟，提供自然交互反馈
-    await new Promise((resolve) => setTimeout(resolve, 420));
+  async analyze(
+    query: string,
+    organs: OrganData[],
+    signal?: AbortSignal
+  ): Promise<SymptomAnalysisResult> {
+    // 模拟轻量思考延迟，提供自然交互反馈；支持外部中止
+    await new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('请求已取消', 'AbortError'));
+        return;
+      }
+      const timer = window.setTimeout(resolve, 420);
+      signal?.addEventListener(
+        'abort',
+        () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('请求已取消', 'AbortError'));
+        },
+        { once: true }
+      );
+    });
 
     const trimmed = query.trim();
 
@@ -424,7 +442,11 @@ export class OpenAICompatibleProvider implements AIAnalysisProvider {
     this.name = `外部大模型 (${config.model})`;
   }
 
-  async analyze(query: string, organs: OrganData[]): Promise<SymptomAnalysisResult> {
+  async analyze(
+    query: string,
+    organs: OrganData[],
+    signal?: AbortSignal
+  ): Promise<SymptomAnalysisResult> {
     const baseUrl = this.config.baseUrl.replace(/\/+$/, '');
     const endpoint = baseUrl.endsWith('/chat/completions')
       ? baseUrl
@@ -458,18 +480,45 @@ ${organCatalog}
       headers.Authorization = `Bearer ${this.config.apiKey.trim()}`;
     }
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: this.config.model,
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: query },
-        ],
-      }),
-    });
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 25000);
+    const onExternalAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        window.clearTimeout(timeoutId);
+        throw new DOMException('请求已取消', 'AbortError');
+      }
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.config.model,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: query },
+          ],
+        }),
+      });
+    } catch (err) {
+      if (timedOut) {
+        throw new Error('外部大模型响应超时（25 秒），请检查网络或接口地址后重试。');
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');

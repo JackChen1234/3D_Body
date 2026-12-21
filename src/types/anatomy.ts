@@ -154,5 +154,9 @@ export interface AIConfig {
 
 export interface AIAnalysisProvider {
   readonly name: string;
-  analyze(query: string, organs: OrganData[]): Promise<SymptomAnalysisResult>;
+  analyze(
+    query: string,
+    organs: OrganData[],
+    signal?: AbortSignal
+  ): Promise<SymptomAnalysisResult>;
 }

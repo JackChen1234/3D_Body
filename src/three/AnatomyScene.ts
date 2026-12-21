@@ -13,6 +13,7 @@ import type {
   ViewPresetId,
 } from '../types/anatomy';
 import { matchOrganByMeshName } from '../utils/anatomyTranslator';
+import { disposeObject3D } from '../utils/threeDispose';
 import { buildBodySurfaceShell, type BodyShellBundle } from './bodyShell';
 
 export const CLIPPING_RANGES = {
@@ -63,6 +64,8 @@ export interface LabelProjection {
 export interface LoadingState {
   loadingLayers: GLBLayerId[];
   loadedLayers: GLBLayerId[];
+  failedLayers: GLBLayerId[];
+  progress: number;
 }
 
 interface CameraFlight {
@@ -265,7 +268,26 @@ export class AnatomyScene {
   private indexedMeshes: IndexedMesh[] = [];
   private loadedLayers = new Set<GLBLayerId>();
   private loadingLayers = new Set<GLBLayerId>();
+  private failedLayers = new Set<GLBLayerId>();
+  private layerProgress: Record<GLBLayerId, number> = {
+    organs: 0,
+    vascular: 0,
+    skeleton: 0,
+    nervous: 0,
+  };
+  private highlightSet = new Set<string>();
   private explodeProgress = 0;
+
+  private readonly emissiveNone = new THREE.Color('#000000');
+  private readonly emissiveSelected = new THREE.Color('#2dd4bf');
+  private readonly emissiveAI = new THREE.Color('#38bdf8');
+  private readonly emissiveHover = new THREE.Color('#e2f4ff');
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpVecC = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3();
+  private readonly tmpForward = new THREE.Vector3();
 
   private bodyShells: Record<GenderMode, BodyShellBundle>;
   private activeClippingPlanes: THREE.Plane[] = [];
@@ -401,10 +423,11 @@ export class AnatomyScene {
     const clampMin = new THREE.Vector3(-0.65, 0.02, -0.55);
     const clampMax = new THREE.Vector3(0.65, 1.75, 0.55);
     this.controls.addEventListener('change', () => {
-      const prev = this.controls.target.clone();
+      this.tmpVecA.copy(this.controls.target);
       this.controls.target.clamp(clampMin, clampMax);
-      if (!prev.equals(this.controls.target)) {
-        this.camera.position.add(this.controls.target.clone().sub(prev));
+      if (!this.tmpVecA.equals(this.controls.target)) {
+        this.tmpVecB.copy(this.controls.target).sub(this.tmpVecA);
+        this.camera.position.add(this.tmpVecB);
       }
     });
 
@@ -576,10 +599,25 @@ export class AnatomyScene {
   }
 
   private notifyLoading() {
+    const layers: GLBLayerId[] = ['organs', 'vascular', 'skeleton', 'nervous'];
+    const total = layers.reduce((acc, l) => acc + this.layerProgress[l], 0);
+    const progress = Math.round((total / layers.length) * 100);
     this.onLoadingChangeCallback?.({
       loadingLayers: Array.from(this.loadingLayers),
       loadedLayers: Array.from(this.loadedLayers),
+      failedLayers: Array.from(this.failedLayers),
+      progress,
     });
+  }
+
+  public retryFailedLayers() {
+    const failed = Array.from(this.failedLayers);
+    this.failedLayers.clear();
+    for (const layer of failed) {
+      this.layerProgress[layer] = 0;
+      void this.ensureLayerLoaded(layer);
+    }
+    this.notifyLoading();
   }
 
   public async ensureLayerLoaded(layer: GLBLayerId): Promise<void> {
@@ -587,12 +625,28 @@ export class AnatomyScene {
       return;
     }
 
+    this.failedLayers.delete(layer);
     this.loadingLayers.add(layer);
     this.notifyLoading();
 
+    let lastReportedProgress = 0;
+
     try {
-      const gltf = await this.loader.loadAsync(GLB_URLS[layer]);
-      if (this.disposed) return;
+      const gltf = await this.loader.loadAsync(GLB_URLS[layer], (event) => {
+        if (this.disposed) return;
+        if (event.lengthComputable && event.total > 0) {
+          const ratio = Math.min(0.98, event.loaded / event.total);
+          if (ratio - lastReportedProgress >= 0.04) {
+            lastReportedProgress = ratio;
+            this.layerProgress[layer] = ratio;
+            this.notifyLoading();
+          }
+        }
+      });
+      if (this.disposed) {
+        disposeObject3D(gltf.scene);
+        return;
+      }
 
       const root = gltf.scene;
       this.layerGroups[layer].add(root);
@@ -646,8 +700,10 @@ export class AnatomyScene {
       });
 
       this.loadedLayers.add(layer);
+      this.layerProgress[layer] = 1;
       this.applyVisibility();
     } catch (err) {
+      this.failedLayers.add(layer);
       console.error(`Failed to load anatomy GLB layer "${layer}":`, err);
     } finally {
       this.loadingLayers.delete(layer);
@@ -734,12 +790,13 @@ export class AnatomyScene {
   };
 
   private panCameraScreenSpace(dx: number, dy: number) {
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3();
-    this.camera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
-    const offset = right.multiplyScalar(dx).add(up.multiplyScalar(dy));
-    this.camera.position.add(offset);
-    this.controls.target.add(offset);
+    this.camera.matrixWorld.extractBasis(this.tmpRight, this.tmpUp, this.tmpForward);
+    this.tmpVecA
+      .copy(this.tmpRight)
+      .multiplyScalar(dx)
+      .addScaledVector(this.tmpUp, dy);
+    this.camera.position.add(this.tmpVecA);
+    this.controls.target.add(this.tmpVecA);
     this.controls.update();
   }
 
@@ -998,6 +1055,10 @@ export class AnatomyScene {
 
   public setVisualState(next: SceneVisualState) {
     this.visualState = next;
+    this.highlightSet.clear();
+    for (const id of next.highlightedOrganIds) {
+      this.highlightSet.add(id);
+    }
 
     if (next.visibleSystems.has('nervous')) {
       void this.ensureLayerLoaded('nervous');
@@ -1112,11 +1173,10 @@ export class AnatomyScene {
       exploded,
       selectedOrganId,
       selectedRawMeshName,
-      highlightedOrganIds,
       isolatedOrganId,
       skeletonOpacity,
     } = this.visualState;
-    const highlightSet = new Set(highlightedOrganIds);
+    const highlightSet = this.highlightSet;
     const hasFocus = Boolean(selectedOrganId || selectedRawMeshName || highlightSet.size > 0);
     const aiPulse = 0.24 + 0.14 * Math.sin(elapsedTime * 3.8);
 
@@ -1158,27 +1218,41 @@ export class AnatomyScene {
       }
 
       let targetEmissiveIntensity = 0;
-      let emissiveHex = '#000000';
+      let targetEmissiveColor = this.emissiveNone;
       if (isSelected) {
         targetEmissiveIntensity = 0.38;
-        emissiveHex = '#2dd4bf';
+        targetEmissiveColor = this.emissiveSelected;
       } else if (isHighlighted) {
         targetEmissiveIntensity = aiPulse;
-        emissiveHex = '#38bdf8';
+        targetEmissiveColor = this.emissiveAI;
       } else if (isHovered) {
         targetEmissiveIntensity = 0.28;
-        emissiveHex = '#e2f4ff';
+        targetEmissiveColor = this.emissiveHover;
       }
 
       const mat = entry.material;
-      mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, 0.16);
-      mat.depthWrite = mat.opacity > 0.72;
-      mat.emissive.set(emissiveHex);
-      mat.emissiveIntensity = THREE.MathUtils.lerp(
-        mat.emissiveIntensity,
-        targetEmissiveIntensity,
-        0.2
-      );
+      if (Math.abs(mat.opacity - targetOpacity) > 0.002) {
+        mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, 0.16);
+        if (Math.abs(mat.opacity - targetOpacity) < 0.003) {
+          mat.opacity = targetOpacity;
+        }
+        mat.depthWrite = mat.opacity > 0.72;
+      }
+
+      if (!mat.emissive.equals(targetEmissiveColor)) {
+        mat.emissive.copy(targetEmissiveColor);
+      }
+
+      if (Math.abs(mat.emissiveIntensity - targetEmissiveIntensity) > 0.002) {
+        mat.emissiveIntensity = THREE.MathUtils.lerp(
+          mat.emissiveIntensity,
+          targetEmissiveIntensity,
+          0.2
+        );
+        if (Math.abs(mat.emissiveIntensity - targetEmissiveIntensity) < 0.003) {
+          mat.emissiveIntensity = targetEmissiveIntensity;
+        }
+      }
     }
   }
 
@@ -1188,7 +1262,7 @@ export class AnatomyScene {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
     const projected: LabelProjection[] = [];
-    const vec = new THREE.Vector3();
+    const vec = this.tmpVecC;
 
     for (const organ of ORGANS) {
       if (organ.genderOnly && organ.genderOnly !== this.visualState.gender) continue;
@@ -1209,7 +1283,7 @@ export class AnatomyScene {
         visible: vec.z < 1,
         active:
           this.visualState.selectedOrganId === organ.id ||
-          this.visualState.highlightedOrganIds.includes(organ.id),
+          this.highlightSet.has(organ.id),
       });
     }
 
@@ -1234,6 +1308,8 @@ export class AnatomyScene {
     this.resizeObserver.disconnect();
     this.unbindEvents();
     this.controls.dispose();
+    disposeObject3D(this.scene);
+    this.indexedMeshes = [];
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Cpu, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { AIConfig } from '../types/anatomy';
 
@@ -34,6 +34,12 @@ const PROVIDER_PRESETS = [
 
 export function AISettingsModal({ open, config, onSave, onClose }: AISettingsModalProps) {
   const [draft, setDraft] = useState<AIConfig>(config);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(config);
+    }
+  }, [open, config]);
 
   if (!open) return null;
 

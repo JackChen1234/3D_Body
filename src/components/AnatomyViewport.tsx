@@ -18,6 +18,7 @@ export interface AnatomyViewportHandle {
   flyToRawMesh: (rawMeshName: string) => void;
   flyToPreset: (presetId: ViewPresetId) => void;
   cloneStructureForCloseup: (rawMeshName: string | null, organId: string | null) => THREE.Group | null;
+  retryFailedLayers: () => void;
 }
 
 interface AnatomyViewportProps {
@@ -53,8 +54,10 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
     });
     const [labelItems, setLabelItems] = useState<LabelProjection[]>([]);
     const [loadingState, setLoadingState] = useState<LoadingState>({
-      loadingLayers: ['organs', 'vascular', 'skeleton'],
+      loadingLayers: ['organs', 'vascular', 'skeleton', 'nervous'],
       loadedLayers: [],
+      failedLayers: [],
+      progress: 0,
     });
 
     useImperativeHandle(ref, () => ({
@@ -69,6 +72,9 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
       },
       cloneStructureForCloseup(rawMeshName, organId) {
         return sceneRef.current?.cloneStructureForCloseup(rawMeshName, organId) ?? null;
+      },
+      retryFailedLayers() {
+        sceneRef.current?.retryFailedLayers();
       },
     }));
 
@@ -145,14 +151,31 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
           aria-label="真实人体 3D 器官与血管交互画布"
         />
 
-        {/* GLB 模型异步加载状态轻量提示 */}
+        {/* GLB 模型异步加载状态与进度提示 */}
         {loadingState.loadingLayers.length > 0 && (
           <div className="loading-pill" role="status">
             <Loader2 size={14} className="spin-icon" />
             <span>
-              正在加载真实 3D 数据：
+              正在加载真实 3D 数据（{loadingState.progress}%）：
               {loadingState.loadingLayers.map((l) => LAYER_LABELS[l]).join(' · ')}
             </span>
+          </div>
+        )}
+
+        {/* GLB 加载失败重试提示 */}
+        {loadingState.loadingLayers.length === 0 && loadingState.failedLayers.length > 0 && (
+          <div className="loading-pill is-error" role="alert">
+            <span>
+              部分 3D 图层加载失败：
+              {loadingState.failedLayers.map((l) => LAYER_LABELS[l]).join(' · ')}
+            </span>
+            <button
+              type="button"
+              className="loading-retry-btn"
+              onClick={() => sceneRef.current?.retryFailedLayers()}
+            >
+              重试
+            </button>
           </div>
         )}
 
@@ -169,13 +192,14 @@ export const AnatomyViewport = forwardRef<AnatomyViewportHandle, AnatomyViewport
                     style={{
                       transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
                     }}
-                    onClick={() =>
+                    onClick={() => {
+                      const organ = ORGAN_MAP[item.organId];
                       onSelectStructure({
-                        rawMeshName: item.name,
+                        rawMeshName: organ?.englishName ?? item.name,
                         organId: item.organId,
-                        glbLayer: ORGAN_MAP[item.organId]?.glbLayer ?? 'organs',
-                      })
-                    }
+                        glbLayer: organ?.glbLayer ?? 'organs',
+                      });
+                    }}
                   >
                     <span className="organ-3d-dot" />
                     <span>{item.name}</span>

@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
-  Eye,
   EyeOff,
   Focus,
   HeartPulse,
@@ -348,7 +347,7 @@ export function DetailPanel({
                     className="action-pill"
                     onClick={() => onHideOrgan(organ.id)}
                   >
-                    {isIsolated ? <Eye size={14} /> : <EyeOff size={14} />}
+                    <EyeOff size={14} />
                     <span>隐藏此器官</span>
                   </button>
                 </>

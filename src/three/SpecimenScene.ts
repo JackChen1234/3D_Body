@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { DetailSpecimenType } from '../types/anatomy';
+import { disposeObject3D } from '../utils/threeDispose';
 
 interface BloodCell {
   mesh: THREE.Mesh;
@@ -795,6 +796,7 @@ export class SpecimenScene {
     this.currentSpecimenType = type;
     this.bloodCells = [];
     this.valves = [];
+    disposeObject3D(this.contentGroup);
     this.contentGroup.clear();
 
     if (options.useRealMesh && options.clonedRealGroup) {
@@ -940,6 +942,8 @@ export class SpecimenScene {
     cancelAnimationFrame(this.animFrameId);
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    disposeObject3D(this.scene);
+    this.contentGroup.clear();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

@@ -27,6 +27,7 @@ import type {
   ViewPresetId,
 } from './types/anatomy';
 import { buildSelectedStructure } from './utils/anatomyTranslator';
+import { disposeObject3D } from './utils/threeDispose';
 
 const DEFAULT_VISIBLE_SYSTEMS = new Set<BodySystemId>([
   'circulatory',
@@ -96,10 +97,20 @@ export default function App() {
 
   const aiProvider = useMemo(() => createAIProvider(aiConfig), [aiConfig]);
   const quizQuestions = useMemo(() => getQuizForGender(gender), [gender]);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const clonedGroupRef = useRef<THREE.Group | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setShowQuickHint(false), 8500);
     return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+      disposeObject3D(clonedGroupRef.current);
+      clonedGroupRef.current = null;
+    };
   }, []);
 
   const ensureOrganVisible = useCallback((organId: string) => {
@@ -126,12 +137,26 @@ export default function App() {
     });
   }, []);
 
+  const closeSpecimenModal = useCallback(() => {
+    setSpecimenOpen(false);
+    if (clonedGroupRef.current) {
+      disposeObject3D(clonedGroupRef.current);
+      clonedGroupRef.current = null;
+    }
+    setClonedRealGroup(null);
+  }, []);
+
   const openSpecimenForStructure = useCallback((structure: SelectedStructure) => {
+    if (clonedGroupRef.current) {
+      disposeObject3D(clonedGroupRef.current);
+      clonedGroupRef.current = null;
+    }
     const cloned =
       viewportRef.current?.cloneStructureForCloseup(
         structure.rawMeshName,
         structure.organ?.id ?? null
       ) ?? null;
+    clonedGroupRef.current = cloned;
     setClonedRealGroup(cloned);
     setSpecimenOpen(true);
   }, []);
@@ -275,6 +300,13 @@ export default function App() {
       if (!payload) {
         setSelectedStructure(null);
         setIsolatedOrganId(null);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('organ');
+          window.history.replaceState({}, '', url.toString());
+        } catch {
+          // ignore
+        }
         return;
       }
 
@@ -288,8 +320,22 @@ export default function App() {
 
       if (structure.organ) {
         viewportRef.current?.flyToOrgan(structure.organ.id);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('organ', structure.organ.id);
+          window.history.replaceState({}, '', url.toString());
+        } catch {
+          // ignore
+        }
       } else {
         viewportRef.current?.flyToRawMesh(payload.rawMeshName);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('organ');
+          window.history.replaceState({}, '', url.toString());
+        } catch {
+          // ignore
+        }
       }
     },
     [quizActive, quizFinished, quizAnsweredOrganId, handleAnswerQuiz, ensureOrganVisible]
@@ -308,6 +354,10 @@ export default function App() {
 
   const handleAnalyzeSymptom = useCallback(
     async (query: string) => {
+      aiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+
       setQuizActive(false);
       setShowQuickHint(false);
       setIsAnalyzing(true);
@@ -316,7 +366,8 @@ export default function App() {
       setIsolatedOrganId(null);
 
       try {
-        const result = await aiProvider.analyze(query, ORGANS);
+        const result = await aiProvider.analyze(query, ORGANS, controller.signal);
+        if (controller.signal.aborted) return;
         setAIResult(result);
 
         const recommendedIds = result.relatedOrgans.map((r) => r.organId);
@@ -330,10 +381,16 @@ export default function App() {
           }, 80);
         }
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
         const message = err instanceof Error ? err.message : '分析请求失败，请稍后重试。';
         setAIError(message);
       } finally {
-        setIsAnalyzing(false);
+        if (aiAbortRef.current === controller) {
+          aiAbortRef.current = null;
+          setIsAnalyzing(false);
+        }
       }
     },
     [aiProvider, ensureOrganVisible]
@@ -350,6 +407,9 @@ export default function App() {
   }, [aiResult, ensureOrganVisible]);
 
   const handleCloseDetail = useCallback(() => {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setIsAnalyzing(false);
     setSelectedStructure(null);
     setIsolatedOrganId(null);
     setHighlightedOrganIds([]);
@@ -689,7 +749,7 @@ export default function App() {
         open={specimenOpen}
         structure={selectedStructure}
         clonedRealGroup={clonedRealGroup}
-        onClose={() => setSpecimenOpen(false)}
+        onClose={closeSpecimenModal}
       />
 
       {/* 弹窗：外部大模型配置 & 操作指引 */}
